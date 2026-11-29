@@ -18,7 +18,7 @@ END: date = date(2027, 3, 16)
 
 
 def make_activity(starts_at: datetime) -> GuideTour:
-    return GuideTour("Walk", "Somewhere", Decimal("10.00"), starts_at, True)
+    return GuideTour("Walk", "La Valleta", "Somewhere", Decimal("10.00"), starts_at, True)
 
 
 # --- the dates themselves -------------------------------------------------
@@ -33,13 +33,13 @@ def test_the_dates_are_stored_and_read_only(empty_trip: Trip) -> None:
 
 
 def test_a_one_day_trip_is_allowed() -> None:
-    trip: Trip = Trip(1, "Rome", START, START, [])
+    trip: Trip = Trip("Rome", START, START, [])
     assert trip.start_date == trip.end_date
 
 
 def test_a_trip_cannot_end_before_it_starts() -> None:
     with pytest.raises(InvalidTripDatesError) as error:
-        Trip(1, "Rome", END, START, [])
+        Trip("Rome", END, START, [])
     assert error.value.start_date == END
     assert error.value.end_date == START
 
@@ -54,7 +54,7 @@ def test_a_trip_cannot_end_before_it_starts() -> None:
 )
 def test_the_dates_must_be_plain_dates(start: object, end: object) -> None:
     with pytest.raises(InvalidTripDatesError):
-        Trip(1, "Rome", start, end, [])  # type: ignore[arg-type]
+        Trip("Rome", start, end, [])  # type: ignore[arg-type]
 
 
 # --- activities must start inside the trip --------------------------------
@@ -96,12 +96,12 @@ def test_an_activity_outside_the_dates_is_rejected_and_the_trip_is_unchanged(
 def test_the_constructor_applies_the_same_rule() -> None:
     outside: GuideTour = make_activity(datetime(2027, 4, 1, 10, 0))
     with pytest.raises(ActivityOutsideTripDatesError):
-        Trip(1, "Rome", START, END, [outside])
+        Trip("Rome", START, END, [outside])
 
 
 def test_the_same_activity_can_belong_to_several_trips(walk: GuideTour) -> None:
-    first: Trip = Trip(1, "Rome", START, END, [walk])
-    second: Trip = Trip(2, "Rome", date(2027, 3, 14), date(2027, 3, 14), [walk])
+    first: Trip = Trip("Rome", START, END, [walk])
+    second: Trip = Trip("Rome", date(2027, 3, 14), date(2027, 3, 14), [walk])
     assert first.activities == second.activities == [walk]
 
 
@@ -130,14 +130,14 @@ def test_activities_returns_a_copy(empty_trip: Trip, walk: GuideTour, pub_night:
 
 def test_the_constructor_copies_the_list_it_receives(walk: GuideTour, pub_night: Pubcrawl) -> None:
     activities: list = [walk]
-    trip: Trip = Trip(1, "Rome", START, END, activities)
+    trip: Trip = Trip("Rome", START, END, activities)
     activities.append(pub_night)
     assert trip.activities == [walk]
 
 
 def test_trip_errors_share_a_base_exception(empty_trip: Trip, walk: GuideTour) -> None:
     with pytest.raises(TripError):
-        Trip(1, "Rome", END, START, [])
+        Trip("Rome", END, START, [])
     with pytest.raises(TripError):
         empty_trip.add_activity(make_activity(datetime(2030, 1, 1, 10, 0)))
     with pytest.raises(TripError):
