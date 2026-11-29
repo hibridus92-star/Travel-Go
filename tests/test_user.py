@@ -1,4 +1,5 @@
 """Tests for User: age, travel points, dictionary conversion and file storage."""
+import json
 from datetime import date
 from pathlib import Path
 
@@ -187,6 +188,18 @@ def test_load_returns_the_saved_user(tmp_path: Path, ana: User) -> None:
     assert loaded.user_id == ana.user_id
     assert loaded.name == "Ana"
     assert loaded.travel_points == 100
+
+
+def test_a_file_written_by_hand_in_utf8_with_accents_loads(tmp_path: Path) -> None:
+    # json.dump escapes accents, but an editor saves them as they are. On Windows the default
+    # encoding is not UTF-8, so the user must say which one it reads.
+    data: dict = User("Mar\u00eda", "Mu\u00f1oz", date(2000, 3, 10), "M\u00e1laga", "Spain", ["es"], user_id="maria").to_dict()
+    (tmp_path / "maria.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    loaded: User = User.load("maria", str(tmp_path))
+
+    assert loaded.name == "Mar\u00eda"
+    assert loaded.city == "M\u00e1laga"
 
 
 def test_loading_an_unknown_id_raises_instead_of_returning_an_empty_user(tmp_path: Path) -> None:
