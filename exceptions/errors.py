@@ -15,6 +15,22 @@ class InvalidActivityNameError(ActivityError):
         super().__init__(f"Activity name must be a non-empty text, got {name!r}.")
 
 
+class InvalidActivityCityError(ActivityError):
+    """Raised when an activity city is not text, is empty or has only spaces."""
+
+    def __init__(self, city: object) -> None:
+        self.city: object = city
+        super().__init__(f"Activity city must be a non-empty text, got {city!r}.")
+
+
+class InvalidActivityIdError(ActivityError):
+    """Raised when an activity ID has characters other than letters, digits, '-' and '_'."""
+
+    def __init__(self, activity_id: object) -> None:
+        self.activity_id: object = activity_id
+        super().__init__(f"Invalid activity ID {activity_id!r}: only letters, digits, '-' and '_' are allowed.")
+
+
 class InvalidPriceError(ActivityError):
     """Raised when a price is not a non-negative amount with at most two decimals."""
 
@@ -153,8 +169,8 @@ class ActivityNotInTripError(TripError):
 class TripLockedError(TripError):
     """Raised when a purchased trip is changed."""
 
-    def __init__(self, trip_id: int, action: str) -> None:
-        self.trip_id: int = trip_id
+    def __init__(self, trip_id: str, action: str) -> None:
+        self.trip_id: str = trip_id
         self.action: str = action
         super().__init__(f"Trip {trip_id} is already purchased and cannot be changed ({action}).")
 
@@ -166,3 +182,51 @@ class InvalidTripFileError(TripError):
         self.field: str = field
         self.reason: str = reason
         super().__init__(f"Invalid trip file, field '{field}': {reason}.")
+
+
+class TripStorageError(Exception):
+    """Base exception for problems saving or loading trips."""
+
+
+class TripNotFoundError(TripStorageError):
+    """Raised when there is no saved trip with the given ID."""
+
+    def __init__(self, trip_id: str) -> None:
+        self.trip_id: str = trip_id
+        super().__init__(f"No saved trip with ID {trip_id!r}.")
+
+
+class InvalidTripIdError(TripStorageError):
+    """Raised when a trip ID has characters other than letters, digits, '-' and '_'."""
+
+    def __init__(self, trip_id: object) -> None:
+        self.trip_id: object = trip_id
+        super().__init__(f"Invalid trip ID {trip_id!r}: only letters, digits, '-' and '_' are allowed.")
+
+
+class CatalogError(Exception):
+    """Base exception for problems with the activity catalogue."""
+
+
+class ActivityNotFoundError(CatalogError):
+    """Raised when the catalogue has no activity with the given ID."""
+
+    def __init__(self, activity_id: str) -> None:
+        self.activity_id: str = activity_id
+        super().__init__(f"No activity with ID {activity_id!r} in the catalogue.")
+
+
+class DuplicateActivityIdError(CatalogError):
+    """Raised when two activities of the catalogue share the same ID."""
+
+    def __init__(self, activity_id: str) -> None:
+        self.activity_id: str = activity_id
+        super().__init__(f"The catalogue has more than one activity with ID {activity_id!r}.")
+
+
+class InvalidCatalogFileError(CatalogError):
+    """Raised when the catalogue file cannot be read or has a wrong entry."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason: str = reason
+        super().__init__(f"Invalid catalogue file: {reason}.")
