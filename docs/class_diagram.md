@@ -9,10 +9,14 @@ classDiagram
         #_name : str
         #_price : Decimal
         #_starts_at : datetime
+        #_city : str
+        #_activity_id : str
         +name : str
+        +city : str
         +location : str
         +price : Decimal
         +starts_at : datetime
+        +activity_id : str
         +describe() str
         +to_dict() dict
         +activity_from_dict(data: dict)$ Activity
@@ -47,13 +51,14 @@ classDiagram
     }
  
     class Trip {
-        +id_number : int
+        #_trip_id : str
         +destination : str
         #_start_date : date
         #_end_date : date
         #_status : TripStatus
         #_activities : list~Activity~
         #_participant_ids : list~str~
+        +trip_id : str
         +start_date : date
         +end_date : date
         +status : TripStatus
@@ -66,12 +71,39 @@ classDiagram
         +mark_purchased()
         +price_per_person() Decimal
         +total_price() Decimal
-        +describe() str
+        +describe(participant_names: list~str~) str
         +alcoholic_events() int
         +to_dict() dict
         +from_dict(data: dict)$ Trip
-        +save(filename: str)
-        +load(filename: str)$ Trip
+    }
+ 
+    class TripRepository {
+        #_directory : str
+        +save(trip: Trip)
+        +load(trip_id: str) Trip
+        +exists(trip_id: str) bool
+        +list_ids() list~str~
+    }
+ 
+    class ActivityCatalog {
+        #_activities : dict~str,Activity~
+        +load(filename: str)$ ActivityCatalog
+        +all() list~Activity~
+        +get(activity_id: str) Activity
+        +by_city(city: str) list~Activity~
+        +cities() list~str~
+    }
+ 
+    class trip_service {
+        <<module>>
+        +participant_names(trip, users_directory) list~str~
+        +describe_trip(trip, users_directory) str
+    }
+ 
+    class identifiers {
+        <<module>>
+        +new_id() str
+        +is_safe_id(value) bool
     }
  
     class User {
@@ -98,6 +130,12 @@ classDiagram
     class ActivityError
     class InvalidActivityNameError {
         +name : object
+    }
+    class InvalidActivityCityError {
+        +city : object
+    }
+    class InvalidActivityIdError {
+        +activity_id : object
     }
     class InvalidPriceError {
         +price : object
@@ -127,11 +165,30 @@ classDiagram
         +activity_name : str
     }
     class TripLockedError {
-        +trip_id : int
+        +trip_id : str
         +action : str
     }
     class InvalidTripFileError {
         +field : str
+        +reason : str
+    }
+ 
+    class TripStorageError
+    class TripNotFoundError {
+        +trip_id : str
+    }
+    class InvalidTripIdError {
+        +trip_id : object
+    }
+ 
+    class CatalogError
+    class ActivityNotFoundError {
+        +activity_id : str
+    }
+    class DuplicateActivityIdError {
+        +activity_id : str
+    }
+    class InvalidCatalogFileError {
         +reason : str
     }
  
@@ -167,6 +224,14 @@ classDiagram
     Activity <|-- Pubcrawl
     Trip o-- Activity : activities
     Trip --> TripStatus : status
+    ActivityCatalog o-- Activity : activities
+    TripRepository ..> Trip : saves and loads
+    trip_service ..> Trip : describes
+    trip_service ..> User : looks up names
+    Activity ..> identifiers : creates and checks IDs
+    Trip ..> identifiers : creates IDs
+    User ..> identifiers : creates and checks IDs
+    TripRepository ..> identifiers : checks IDs
     Activity ..> money : validates prices with
     GuideTour ..> money : reads saved prices with
     Pubcrawl ..> money : reads saved prices with
@@ -174,6 +239,8 @@ classDiagram
     ActivityError --|> Exception
     InvalidActivityNameError --|> ActivityError
     InvalidPriceError --|> ActivityError
+    InvalidActivityCityError --|> ActivityError
+    InvalidActivityIdError --|> ActivityError
     InvalidStartTimeError --|> ActivityError
     InvalidTypeError --|> ActivityError
     TripError --|> Exception
@@ -182,6 +249,13 @@ classDiagram
     ActivityNotInTripError --|> TripError
     TripLockedError --|> TripError
     InvalidTripFileError --|> TripError
+    TripStorageError --|> Exception
+    TripNotFoundError --|> TripStorageError
+    InvalidTripIdError --|> TripStorageError
+    CatalogError --|> Exception
+    ActivityNotFoundError --|> CatalogError
+    DuplicateActivityIdError --|> CatalogError
+    InvalidCatalogFileError --|> CatalogError
     InvalidTravelPointsBalanceError --|> Exception
     PointsError --|> Exception
     InvalidPointsAmountError --|> PointsError
@@ -200,13 +274,16 @@ classDiagram
 - **Aggregation:** a `Trip` holds references to `Activity` objects that exist independently of it.
 - **Trips and users:** a `Trip` stores only the IDs of its participants, never `User` objects. The link is therefore not drawn as an association, which avoids circular references and keeps `trip.py` independent of `user.py`.
 - **Static and class members** are marked with `$`.
-- **Read-only properties:** `User.user_id`, `User.age`, `User.travel_points`, `Activity.starts_at` and, in `Trip`, `start_date`, `end_date`, `status`, `activities` and `participant_ids` cannot be assigned. Points only change through `earn_points` and `redeem_points`, and `activities` and `participant_ids` return copies.
+- **Read-only properties:** `User.user_id`, `User.age`, `User.travel_points`, `Activity.starts_at`, `Activity.city`, `Activity.activity_id` and, in `Trip`, `trip_id`, `start_date`, `end_date`, `status`, `activities` and `participant_ids` cannot be assigned. Points only change through `earn_points` and `redeem_points`, and `activities` and `participant_ids` return copies.
 - **Validated properties:** `Activity.name` and `Activity.price` can be assigned, but every value is checked first, both in the constructor and in the setter, and a rejected value leaves the activity unchanged.
 - **Prices:** a price is a `Decimal` with exactly two decimals. `parse_price` accepts a `Decimal`, an `int` or a text such as `"25.90"` and rejects floats, negative amounts and more than two decimals. Prices are saved as text, and `price_from_json` also reads the numbers written by older files.
 - **Dates:** a trip has a start and an end date, with the end not before the start. An activity has a start date and time, in the local time of the destination and without a time zone, that cannot change. When an activity is added, it must start between the first and the last day of the trip, both included.
 - **Lifecycle:** a `Trip` is a draft (`TripStatus.DRAFT`) until `mark_purchased()` makes it `PURCHASED`. A purchased trip is locked: adding or removing activities or participants, and purchasing it again, raise `TripLockedError`.
 - **Trip prices:** every activity price is per person. `price_per_person()` adds them up and `total_price()` multiplies that by the number of participants.
+- **IDs:** users, trips and activities have a text ID, generated as a UUID unless one is given (the catalogue gives its activities fixed IDs such as `valletta-historic-walk`). An ID may only have letters, digits, `-` and `_`, because it can become a file name.
+- **Catalogue:** `ActivityCatalog` reads `catalog/activities.json`, which is versioned with the code, and finds activities by ID or by city. A trip is built by adding catalogue activities to it, and the dates rule still applies.
+- **Repository:** `TripRepository` saves each trip in `data/trips/<trip_id>.json` and loads it by ID. A saved trip keeps a copy of its activities. An unknown ID raises `TripNotFoundError`.
+- **Participant names:** a `Trip` only knows IDs, and `trip.py` does not import `user.py`, so `trip_service` looks the users up and passes their names to `Trip.describe`.
 - **Guide status:** `guide_profile` is `None` until the user becomes a guide.
-- **Storage:** each user is saved in its own file, `data/users/<user_id>.json`. A user ID is checked before it is used as a file name. A trip is saved with its dates and status, and a trip file with a missing or unreadable field raises `InvalidTripFileError`.
-- **Exceptions:** each family shares a base class, so related errors can be caught together (`ActivityError`, `TripError`, `PointsError`, `ParticipantError`, `UserStorageError`).
- 
+- **Storage:** each user is saved in its own file, `data/users/<user_id>.json`. A user ID is checked before it is used as a file name. A trip file with a missing or unreadable field raises `InvalidTripFileError`, and files saved by earlier versions still load when a sensible value exists.
+- **Exceptions:** each family shares a base class, so related errors can be caught together (`ActivityError`, `TripError`, `TripStorageError`, `CatalogError`, `PointsError`, `ParticipantError`, `UserStorageError`).

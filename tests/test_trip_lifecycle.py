@@ -1,6 +1,4 @@
 """Tests for the lifecycle of a trip: draft and purchased."""
-from pathlib import Path
-
 import pytest
 
 from exceptions.errors import InvalidTripFileError, TripError, TripLockedError
@@ -36,7 +34,7 @@ def test_the_status_cannot_be_assigned_directly(empty_trip: Trip) -> None:
 def test_a_purchased_trip_rejects_new_activities(purchased_trip: Trip, pub_night: Pubcrawl) -> None:
     with pytest.raises(TripLockedError) as error:
         purchased_trip.add_activity(pub_night)
-    assert error.value.trip_id == 1
+    assert error.value.trip_id == "trip-1"
     assert len(purchased_trip.activities) == 1
 
 
@@ -77,21 +75,16 @@ def test_the_lock_error_belongs_to_the_trip_error_family(purchased_trip: Trip) -
 
 # --- the status survives saving -------------------------------------------
 
-def test_the_status_survives_a_round_trip(tmp_path: Path, purchased_trip: Trip) -> None:
-    path: str = str(tmp_path / "trip.json")
-    purchased_trip.save(path)
-
-    loaded: Trip = Trip.load(path)
+def test_the_status_survives_a_round_trip(purchased_trip: Trip) -> None:
+    loaded: Trip = Trip.from_dict(purchased_trip.to_dict())
 
     assert loaded.status is TripStatus.PURCHASED
     with pytest.raises(TripLockedError):
         loaded.add_participant("b")
 
 
-def test_a_draft_stays_a_draft_after_a_round_trip(tmp_path: Path, empty_trip: Trip) -> None:
-    path: str = str(tmp_path / "trip.json")
-    empty_trip.save(path)
-    assert Trip.load(path).status is TripStatus.DRAFT
+def test_a_draft_stays_a_draft_after_a_round_trip(empty_trip: Trip) -> None:
+    assert Trip.from_dict(empty_trip.to_dict()).status is TripStatus.DRAFT
 
 
 def test_a_saved_status_that_does_not_exist_is_rejected(empty_trip: Trip) -> None:

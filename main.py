@@ -13,6 +13,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from exceptions.errors import (
+    ActivityNotFoundError,
     ActivityNotInTripError,
     ActivityOutsideTripDatesError,
     DuplicateParticipantError,
@@ -22,20 +23,24 @@ from exceptions.errors import (
     InvalidStartTimeError,
     InvalidTripDatesError,
     InvalidTripFileError,
+    InvalidTripIdError,
     InvalidTypeError,
     InvalidPointsAmountError,
     InvalidTravelPointsBalanceError,
     InvalidUserIdError,
     ParticipantNotFoundError,
     TripLockedError,
+    TripNotFoundError,
     UserNotFoundError,
 )
 from models.activity import Activity, GuideTour, Pubcrawl
 from models.trip import Trip, TripStatus
 from models.user import User
+from repositories.activity_catalog import ActivityCatalog
+from repositories.trip_repository import TRIPS_DIR, TripRepository
+from services.trip_service import describe_trip, participant_names
 
 DATA_DIR: str = "data"
-DATA_FILE: str = os.path.join(DATA_DIR, "malta.json")
 
 # Sample values shared by the demos: a five-day trip and two evening and morning activities
 TRIP_START: date = date(2027, 3, 12)
@@ -48,8 +53,8 @@ def demo_activities() -> None:
     """Activities: types, description, comparison by price and creation counter."""
     before: int = Activity.events_count
 
-    historic_walk: GuideTour = GuideTour("Historic Walk", "Central Square", Decimal("10.00"), MORNING, True)
-    drinkers_night: Pubcrawl = Pubcrawl("Drinkers Night", "The Dolphin Shire", Decimal("25.90"), NIGHT, 2)
+    historic_walk: GuideTour = GuideTour("Historic Walk", "La Valleta", "Central Square", Decimal("10.00"), MORNING, True)
+    drinkers_night: Pubcrawl = Pubcrawl("Drinkers Night", "La Valleta", "The Dolphin Shire", Decimal("25.90"), NIGHT, 2)
 
     print(historic_walk.describe())
     print(drinkers_night.describe())
@@ -71,7 +76,7 @@ def demo_prices() -> None:
     print("Decimal: 0.10 + 0.20 =", Decimal("0.10") + Decimal("0.20"))  # 0.30
 
     # A price is stored with exactly two decimals and saved as text
-    walk: GuideTour = GuideTour("Historic Walk", "Central Square", "10", MORNING, True)
+    walk: GuideTour = GuideTour("Historic Walk", "La Valleta", "Central Square", "10", MORNING, True)
     print("Price stored as:", walk.price)  # 10.00
     print("Price saved as:", repr(walk.to_dict()["price"]))  # '10.00'
 
@@ -79,38 +84,39 @@ def demo_prices() -> None:
     before: int = Activity.events_count
     for bad_price in (-5, "12.345", 9.99, "abc", True):
         try:
-            GuideTour("Test", "Somewhere", bad_price, MORNING, False)
+            GuideTour("Test", "La Valleta", "Somewhere", bad_price, MORNING, False)
         except InvalidPriceError as e:
             print("Rejected price:", e)
 
     # Invalid names are rejected too
     try:
-        Pubcrawl("   ", "Somewhere", "5.00", NIGHT, 1)
+        Pubcrawl("   ", "La Valleta", "Somewhere", "5.00", NIGHT, 1)
     except InvalidActivityNameError as e:
         print("Rejected name:", e)
     print("Activities created by mistake:", Activity.events_count - before)  # 0
 
     # A file saved before prices became decimals still loads
     old_data: dict = {
-        "type": "GuideTour", "name": "Old Walk", "location": "Square",
+        "type": "GuideTour", "name": "Old Walk", "city": "La Valleta", "location": "Square",
         "price": 25.9, "starts_at": "2027-03-14T10:00:00", "tips_included": True,
     }
     print("Old float price loaded as:", Activity.activity_from_dict(old_data).price)  # 25.90
 
 
 def demo_trip_persistence() -> None:
-    """Trips: dates, price per person, alcohol-related count and a JSON round trip."""
-    historic_walk: GuideTour = GuideTour("Historic Walk", "Central Square", Decimal("10.00"), MORNING, True)
-    drinkers_night: Pubcrawl = Pubcrawl("Drinkers Night", "The Dolphin Shire", Decimal("25.90"), NIGHT, 2)
-    malta: Trip = Trip(2334, "La Valleta", TRIP_START, TRIP_END, [historic_walk, drinkers_night])
+    """Trips: dates, price per person, alcohol-related count and a round trip through the repository."""
+    historic_walk: GuideTour = GuideTour("Historic Walk", "La Valleta", "Central Square", Decimal("10.00"), MORNING, True)
+    drinkers_night: Pubcrawl = Pubcrawl("Drinkers Night", "La Valleta", "The Dolphin Shire", Decimal("25.90"), NIGHT, 2)
+    malta: Trip = Trip("La Valleta", TRIP_START, TRIP_END, [historic_walk, drinkers_night], trip_id="malta-2027")
 
-    malta.save(DATA_FILE)
+    repository: TripRepository = TripRepository()
+    repository.save(malta)
     print("Trip saved successfully.")
 
-    loaded_trip: Trip = Trip.load(DATA_FILE)
+    loaded_trip: Trip = repository.load("malta-2027")
     print("\nTrip loaded successfully.")
     print(f"Destination: {loaded_trip.destination}")
-    print(f"ID: {loaded_trip.id_number}")
+    print(f"ID: {loaded_trip.trip_id}")
     print(f"Dates: {loaded_trip.start_date} to {loaded_trip.end_date}")
     print(f"Status: {loaded_trip.status.value}")
     print(f"Price per person: {loaded_trip.price_per_person()}")
@@ -125,24 +131,24 @@ def demo_trip_dates() -> None:
     """Trips: dates, the start of each activity and the rule that activities fall inside the trip."""
     # 1. Dates are mandatory and must be in order
     try:
-        Trip(1, "Rome", TRIP_END, TRIP_START, [])
+        Trip("Rome", TRIP_END, TRIP_START, [])
     except InvalidTripDatesError as e:
         print("1:", e)
 
     # 2. An activity needs a date and a time, not only a date
     try:
-        GuideTour("Walk", "Somewhere", "10.00", date(2027, 3, 14), True)  # type: ignore[arg-type]
+        GuideTour("Walk", "La Valleta", "Somewhere", "10.00", date(2027, 3, 14), True)  # type: ignore[arg-type]
     except InvalidStartTimeError as e:
         print("2:", e)
 
     # 3. Activities inside the dates are accepted, the first and last day included
-    trip: Trip = Trip(1, "La Valleta", TRIP_START, TRIP_END, [])
-    trip.add_activity(GuideTour("Opening Walk", "Central Square", "10.00", datetime(2027, 3, 12, 0, 0), True))
-    trip.add_activity(GuideTour("Farewell Walk", "Central Square", "10.00", datetime(2027, 3, 16, 23, 59), True))
+    trip: Trip = Trip("La Valleta", TRIP_START, TRIP_END, [])
+    trip.add_activity(GuideTour("Opening Walk", "La Valleta", "Central Square", "10.00", datetime(2027, 3, 12, 0, 0), True))
+    trip.add_activity(GuideTour("Farewell Walk", "La Valleta", "Central Square", "10.00", datetime(2027, 3, 16, 23, 59), True))
     print("3: activities in the trip:", [a.name for a in trip.activities])
 
     # 4. An activity outside the dates is rejected and the trip does not change
-    late: Pubcrawl = Pubcrawl("Late Night", "The Dolphin Shire", "25.90", datetime(2027, 3, 17, 0, 0), 2)
+    late: Pubcrawl = Pubcrawl("Late Night", "La Valleta", "The Dolphin Shire", "25.90", datetime(2027, 3, 17, 0, 0), 2)
     try:
         trip.add_activity(late)
     except ActivityOutsideTripDatesError as e:
@@ -156,26 +162,23 @@ def demo_trip_dates() -> None:
         print("5:", e)
 
     # 6. The same activity can belong to two trips
-    shared: GuideTour = GuideTour("Shared Walk", "Central Square", "10.00", MORNING, True)
-    first: Trip = Trip(2, "La Valleta", TRIP_START, TRIP_END, [shared])
-    second: Trip = Trip(3, "La Valleta", date(2027, 3, 14), date(2027, 3, 14), [shared])
+    shared: GuideTour = GuideTour("Shared Walk", "La Valleta", "Central Square", "10.00", MORNING, True)
+    first: Trip = Trip("La Valleta", TRIP_START, TRIP_END, [shared])
+    second: Trip = Trip("La Valleta", date(2027, 3, 14), date(2027, 3, 14), [shared])
     print("6: same object in both trips:", first.activities[0] is second.activities[0])
 
-    # 7. A file saved before trips had dates cannot be loaded, and the error names the field
-    old_file: str = os.path.join(DATA_DIR, "trip_without_dates.json")
-    with open(old_file, "w") as f:
-        json.dump({"id_number": 2334, "destination": "La Valleta", "activities": []}, f)
+    # 7. A trip saved before trips had dates cannot be loaded, and the error names the field
     try:
-        Trip.load(old_file)
+        Trip.from_dict({"id_number": 2334, "destination": "La Valleta", "activities": []})
     except InvalidTripFileError as e:
         print("7:", e)
 
 
 def demo_trip_lifecycle() -> None:
     """Trips: draft and purchased, the lock on purchased trips and the price per person."""
-    walk: GuideTour = GuideTour("Historic Walk", "Central Square", "10.00", MORNING, True)
-    night: Pubcrawl = Pubcrawl("Drinkers Night", "The Dolphin Shire", "25.90", NIGHT, 2)
-    trip: Trip = Trip(1, "La Valleta", TRIP_START, TRIP_END, [walk, night])
+    walk: GuideTour = GuideTour("Historic Walk", "La Valleta", "Central Square", "10.00", MORNING, True)
+    night: Pubcrawl = Pubcrawl("Drinkers Night", "La Valleta", "The Dolphin Shire", "25.90", NIGHT, 2)
+    trip: Trip = Trip("La Valleta", TRIP_START, TRIP_END, [walk, night])
 
     # 1. A new trip is a draft and can be edited
     print("1: status:", trip.status.value)
@@ -202,21 +205,90 @@ def demo_trip_lifecycle() -> None:
     print("   nothing changed:", len(trip.activities), "activities,", trip.participant_ids, "| total:", trip.total_price())
 
     # 4. The status survives saving and loading
-    status_file: str = os.path.join(DATA_DIR, "purchased_trip.json")
-    trip.save(status_file)
-    print("4: loaded status:", Trip.load(status_file).status.value)
+    repository: TripRepository = TripRepository()
+    repository.save(trip)
+    print("4: loaded status:", repository.load(trip.trip_id).status.value)
+
+
+def demo_catalog() -> None:
+    """The activity catalogue: browsing by city and building a trip from it."""
+    catalog: ActivityCatalog = ActivityCatalog.load()
+    print("Cities:", catalog.cities())
+
+    # 1. Browsing a city (capitals and spaces do not matter)
+    print("1: activities in ' la valleta ':")
+    for activity in catalog.by_city(" la valleta "):
+        print(f"   {activity.activity_id:<26} {activity.starts_at:%d %b %H:%M}  {activity.price:>6}  {activity.name}")
+
+    # 2. Looking one up by ID
+    print("2:", catalog.get("rome-colosseum-walk").name, "in", catalog.get("rome-colosseum-walk").city)
+
+    # 3. An unknown ID
+    try:
+        catalog.get("atlantis-dive")
+    except ActivityNotFoundError as e:
+        print("3:", e)
+
+    # 4. Building a trip from the catalogue: the dates rule still applies
+    trip: Trip = Trip("La Valleta", TRIP_START, TRIP_END, [])
+    trip.add_activity(catalog.get("valletta-historic-walk"))
+    trip.add_activity(catalog.get("valletta-drinkers-night"))
+    print("4: price per person:", trip.price_per_person())
+    try:
+        trip.add_activity(catalog.get("rome-colosseum-walk"))  # April, outside the trip
+    except ActivityOutsideTripDatesError as e:
+        print("   rejected:", e)
+
+
+def demo_trip_repository() -> None:
+    """Trips: one file per trip, loaded by ID, and participants shown by name."""
+    users_dir: str = os.path.join(DATA_DIR, "demo_users")
+    repository: TripRepository = TripRepository(os.path.join(DATA_DIR, "demo_trips"))
+
+    # 1. Every trip has a unique ID and its own file
+    first: Trip = Trip("La Valleta", TRIP_START, TRIP_END, [])
+    second: Trip = Trip("Rome", TRIP_START, TRIP_END, [])
+    repository.save(first)
+    repository.save(second)
+    print("1: saved IDs:", len(repository.list_ids()), "| first ID:", first.trip_id)
+
+    # 2. Loading by ID
+    print("2:", repository.load(first.trip_id).destination, "| exists:", repository.exists(second.trip_id))
+
+    # 3. An unknown ID and an unsafe ID
+    try:
+        repository.load("00000000-0000-0000-0000-000000000000")
+    except TripNotFoundError as e:
+        print("3:", e)
+    try:
+        repository.load("../secret")
+    except InvalidTripIdError as e:
+        print("   ", e)
+
+    # 4. The participants are shown by name, not by ID
+    shutil.rmtree(users_dir, ignore_errors=True)
+    ana: User = User("Ana", "Lopez", date(2000, 3, 10), "Murcia", "Spain", ["es"])
+    luis: User = User("Luis", "Gil", date(1990, 1, 3), "Madrid", "Spain", ["es", "en"])
+    ana.save(users_dir)
+    luis.save(users_dir)
+    first.add_participant(ana.user_id)
+    first.add_participant(luis.user_id)
+    first.add_participant("ghost-id")
+    print("4:", participant_names(first, users_dir))
+    print(describe_trip(first, users_dir))
+    shutil.rmtree(users_dir, ignore_errors=True)
 
 
 def demo_participants() -> None:
     """Trips: how a trip manages its participants."""
-    activity: GuideTour = GuideTour("Historic Walk", "Central Square", Decimal("10.00"), MORNING, True)
+    activity: GuideTour = GuideTour("Historic Walk", "La Valleta", "Central Square", Decimal("10.00"), MORNING, True)
 
     # 1. A trip without participants starts empty
-    trip01: Trip = Trip(1, "Rome", TRIP_START, TRIP_END, [activity])
+    trip01: Trip = Trip("Rome", TRIP_START, TRIP_END, [activity])
     print("1:", trip01.participant_ids)
 
     # 2. Two trips: adding to one must not affect the other
-    trip02: Trip = Trip(2, "Paris", TRIP_START, TRIP_END, [])
+    trip02: Trip = Trip("Paris", TRIP_START, TRIP_END, [])
     trip01.add_participant("a")
     print("2: trip01 =", trip01.participant_ids, "| trip02 =", trip02.participant_ids)
 
@@ -243,22 +315,21 @@ def demo_participants() -> None:
 
     # 7. The constructor copies the list it receives
     ids: list[str] = ["a", "b"]
-    trip03: Trip = Trip(3, "Lima", TRIP_START, TRIP_END, [], ids)
+    trip03: Trip = Trip("Lima", TRIP_START, TRIP_END, [], ids)
     ids.append("c")
     print("7: trip03 =", trip03.participant_ids, "| original list =", ids)
 
 
 def demo_participant_persistence() -> None:
     """Trips: participants survive saving and loading."""
-    new_file: str = os.path.join(DATA_DIR, "test_trip.json")
-    old_file: str = os.path.join(DATA_DIR, "malta_old.json")
+    repository: TripRepository = TripRepository()
 
     # Round trip
-    trip: Trip = Trip(1, "Malta", TRIP_START, TRIP_END, [])
+    trip: Trip = Trip("Malta", TRIP_START, TRIP_END, [], trip_id="participants-demo")
     trip.add_participant("a")
     trip.add_participant("b")
-    trip.save(new_file)
-    loaded: Trip = Trip.load(new_file)
+    repository.save(trip)
+    loaded: Trip = repository.load("participants-demo")
     print("Loaded participants:", loaded.participant_ids)  # ['a', 'b']
 
     # The validation survives loading
@@ -268,13 +339,14 @@ def demo_participant_persistence() -> None:
         print("Duplicate rejected:", e)
 
     # Older format: a file without the participant_ids and status fields
-    with open(old_file, "w") as f:
+    os.makedirs(TRIPS_DIR, exist_ok=True)
+    with open(os.path.join(TRIPS_DIR, "2334.json"), "w", encoding="utf-8") as f:
         json.dump({
             "id_number": 2334, "destination": "La Valleta",
             "start_date": "2027-03-12", "end_date": "2027-03-16", "activities": [],
         }, f)
-    old_trip: Trip = Trip.load(old_file)
-    print("Old file loaded:", old_trip.destination, old_trip.participant_ids)  # La Valleta []
+    old_trip: Trip = repository.load("2334")
+    print("Old file loaded:", old_trip.trip_id, old_trip.destination, old_trip.participant_ids)  # 2334 La Valleta []
 
 
 def demo_user_points() -> None:
@@ -390,6 +462,8 @@ DEMOS: dict[str, Callable[[], None]] = {
     "activities": demo_activities,
     "prices": demo_prices,
     "trips": demo_trip_persistence,
+    "catalog": demo_catalog,
+    "trip-repository": demo_trip_repository,
     "trip-dates": demo_trip_dates,
     "trip-lifecycle": demo_trip_lifecycle,
     "participants": demo_participants,

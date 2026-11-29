@@ -1,12 +1,12 @@
 """Trip: an aggregation of activities between two dates, with a draft and purchased lifecycle."""
 from __future__ import annotations
 
-import json
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 
 from models.activity import Activity, Pubcrawl
+from models.identifiers import new_id
 from exceptions.errors import (
     ActivityNotInTripError,
     ActivityOutsideTripDatesError,
@@ -30,6 +30,15 @@ def _is_plain_date(value: object) -> bool:
     return isinstance(value, date) and not isinstance(value, datetime)
 
 
+def _read_trip_id(data: dict) -> str:
+    """Read the trip ID. Files saved before trips had a text ID hold a number in 'id_number'."""
+    if 'trip_id' in data:
+        return data['trip_id']
+    if 'id_number' in data:
+        return str(data['id_number'])
+    raise InvalidTripFileError('trip_id', "the field is missing")
+
+
 def _read_date(data: dict, field: str) -> date:
     """Read a date saved as text in ISO format (for example '2027-03-12')."""
     try:
@@ -45,19 +54,19 @@ def _read_date(data: dict, field: str) -> date:
 class Trip:
     def __init__(
         self,
-        id_number: int,
         destination: str,
         start_date: date,
         end_date: date,
         activities: list[Activity],
         participant_ids: list[str] | None = None,
+        trip_id: str | None = None,
     ) -> None:
         if not (_is_plain_date(start_date) and _is_plain_date(end_date)):
             raise InvalidTripDatesError(start_date, end_date, "both must be dates without a time")
         if start_date > end_date:
             raise InvalidTripDatesError(start_date, end_date, "the trip cannot start after it ends")
 
-        self.id_number: int = id_number
+        self._trip_id: str = new_id() if trip_id is None else trip_id
         self.destination: str = destination
         self._start_date: date = start_date
         self._end_date: date = end_date
@@ -71,6 +80,11 @@ class Trip:
         )
 
     # --- read-only data ---------------------------------------------------
+
+    @property
+    def trip_id(self) -> str:
+        """The unique ID of the trip. It is also the name of its file."""
+        return self._trip_id
 
     @property
     def start_date(self) -> date:
@@ -98,7 +112,7 @@ class Trip:
 
     def _check_editable(self, action: str) -> None:
         if self._status is TripStatus.PURCHASED:
-            raise TripLockedError(self.id_number, action)
+            raise TripLockedError(self._trip_id, action)
 
     def _check_inside_dates(self, activity: Activity) -> None:
         """An activity must start between the first and the last day of the trip, both included."""
@@ -165,8 +179,18 @@ class Trip:
 
     # --- description ------------------------------------------------------
 
-    def describe(self) -> str:
-        description: str = ''
+    def describe(self, participant_names: list[str] | None = None) -> str:
+        """Describe the trip and its activities.
+
+        Pass the names of the participants to show them. Without names the IDs are shown,
+        because a Trip only knows IDs and cannot look users up (see services.trip_service).
+        """
+        shown: list[str] = participant_names if participant_names is not None else self._participant_ids
+        people: str = ", ".join(shown) if shown else "none"
+        description: str = (
+            f"Trip to {self.destination}, {self._start_date} to {self._end_date} ({self._status.value})"
+            f"\nParticipants: {people}"
+        )
         for activity in self._activities:
             description += activity.describe()
         return description
@@ -182,7 +206,7 @@ class Trip:
     def to_dict(self) -> dict:
         activities_as_dicts: list[dict] = [activity.to_dict() for activity in self._activities]
         return {
-            'id_number': self.id_number,
+            'trip_id': self._trip_id,
             'destination': self.destination,
             'start_date': self._start_date.isoformat(),
             'end_date': self._end_date.isoformat(),
@@ -194,13 +218,17 @@ class Trip:
     @classmethod
     def from_dict(cls, data: dict) -> Trip:
         """Build a trip from a dictionary. A missing or unreadable field raises InvalidTripFileError."""
+        trip_id: str = _read_trip_id(data)
         start_date: date = _read_date(data, 'start_date')
         end_date: date = _read_date(data, 'end_date')
         try:
-            activities: list[Activity] = [Activity.activity_from_dict(a) for a in data['activities']]
+            destination: str = data['destination']
+            # Activities saved before they had a city take the destination of their trip.
+            activities: list[Activity] = [
+                Activity.activity_from_dict({'city': destination, **a}) for a in data['activities']
+            ]
             trip: Trip = cls(
-                data['id_number'], data['destination'], start_date, end_date, activities,
-                data.get('participant_ids', []),
+                destination, start_date, end_date, activities, data.get('participant_ids', []), trip_id,
             )
         except KeyError as error:
             raise InvalidTripFileError(str(error.args[0]), "the field is missing") from None
@@ -212,14 +240,3 @@ class Trip:
         except ValueError:
             raise InvalidTripFileError('status', f"{saved_status!r} is not a valid status") from None
         return trip
-
-    def save(self, filename: str) -> None:
-        with open(filename, "w") as f:
-            json.dump(self.to_dict(), f, indent=4)
-
-    @classmethod
-    def load(cls, filename: str) -> Trip:
-        """Load a trip from a JSON file. A file that does not exist raises FileNotFoundError."""
-        with open(filename, "r") as f:
-            data: dict = json.load(f)
-        return cls.from_dict(data)

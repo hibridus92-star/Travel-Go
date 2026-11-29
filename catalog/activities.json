@@ -1,0 +1,94 @@
+{
+    "activities": [
+        {
+            "type": "GuideTour",
+            "activity_id": "valletta-historic-walk",
+            "name": "Historic Walk",
+            "city": "La Valleta",
+            "location": "Central Square",
+            "price": "10.00",
+            "starts_at": "2027-03-14T10:00:00",
+            "tips_included": true
+        },
+        {
+            "type": "GuideTour",
+            "activity_id": "valletta-harbour-tour",
+            "name": "Grand Harbour Tour",
+            "city": "La Valleta",
+            "location": "Upper Barrakka Gardens",
+            "price": "18.50",
+            "starts_at": "2027-03-15T11:30:00",
+            "tips_included": false
+        },
+        {
+            "type": "Pubcrawl",
+            "activity_id": "valletta-drinkers-night",
+            "name": "Drinkers Night",
+            "city": "La Valleta",
+            "location": "The Dolphin Shire",
+            "price": "25.90",
+            "starts_at": "2027-03-14T21:00:00",
+            "drinks_included": 2
+        },
+        {
+            "type": "Pubcrawl",
+            "activity_id": "valletta-sunset-bars",
+            "name": "Sunset Bar Hop",
+            "city": "La Valleta",
+            "location": "Strait Street",
+            "price": "22.00",
+            "starts_at": "2027-03-13T19:30:00",
+            "drinks_included": 3
+        },
+        {
+            "type": "GuideTour",
+            "activity_id": "rome-colosseum-walk",
+            "name": "Colosseum and Forum Walk",
+            "city": "Rome",
+            "location": "Piazza del Colosseo",
+            "price": "24.00",
+            "starts_at": "2027-04-10T09:30:00",
+            "tips_included": true
+        },
+        {
+            "type": "GuideTour",
+            "activity_id": "rome-trastevere-food",
+            "name": "Trastevere Food Tour",
+            "city": "Rome",
+            "location": "Piazza di Santa Maria",
+            "price": "45.00",
+            "starts_at": "2027-04-11T18:00:00",
+            "tips_included": false
+        },
+        {
+            "type": "Pubcrawl",
+            "activity_id": "rome-campo-nights",
+            "name": "Campo de' Fiori Nights",
+            "city": "Rome",
+            "location": "Campo de' Fiori",
+            "price": "28.00",
+            "starts_at": "2027-04-10T21:30:00",
+            "drinks_included": 3
+        },
+        {
+            "type": "GuideTour",
+            "activity_id": "lisbon-alfama-walk",
+            "name": "Alfama Old Town Walk",
+            "city": "Lisbon",
+            "location": "Miradouro das Portas do Sol",
+            "price": "15.00",
+            "starts_at": "2027-05-07T10:00:00",
+            "tips_included": true
+        },
+        {
+            "type": "Pubcrawl",
+            "activity_id": "lisbon-bairro-alto",
+            "name": "Bairro Alto Pub Crawl",
+            "city": "Lisbon",
+            "location": "Praca Luis de Camoes",
+            "price": "20.00",
+            "starts_at": "2027-05-07T22:00:00",
+            "drinks_included": 4
+        }
+    ]
+}

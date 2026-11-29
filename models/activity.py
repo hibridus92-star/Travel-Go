@@ -4,7 +4,14 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
-from exceptions.errors import InvalidActivityNameError, InvalidStartTimeError, InvalidTypeError
+from exceptions.errors import (
+    InvalidActivityCityError,
+    InvalidActivityIdError,
+    InvalidActivityNameError,
+    InvalidStartTimeError,
+    InvalidTypeError,
+)
+from models.identifiers import is_safe_id, new_id
 from models.money import parse_price, price_from_json
 
 
@@ -13,6 +20,20 @@ def _validate_name(name: object) -> str:
     if not isinstance(name, str) or not name.strip():
         raise InvalidActivityNameError(name)
     return name.strip()
+
+
+def _validate_city(city: object) -> str:
+    """Return the city without surrounding spaces, or raise if it is not usable."""
+    if not isinstance(city, str) or not city.strip():
+        raise InvalidActivityCityError(city)
+    return city.strip()
+
+
+def _validate_activity_id(activity_id: object) -> str:
+    """Return the ID if it is safe to use in a file or a catalogue, or raise."""
+    if not is_safe_id(activity_id):
+        raise InvalidActivityIdError(activity_id)
+    return activity_id  # type: ignore[return-value]
 
 
 def _validate_start(starts_at: object) -> datetime:
@@ -38,12 +59,15 @@ def _start_from_json(value: object) -> datetime:
 class Activity:
     events_count: int = 0
 
-    def __init__(self, name: str, location: str, price: Decimal | int | str, starts_at: datetime) -> None:
+    def __init__(self, name: str, city: str, location: str, price: Decimal | int | str,
+                 starts_at: datetime, activity_id: str | None = None) -> None:
         self._name: str = _validate_name(name)
+        self._city: str = _validate_city(city)
         self.location: str = location
         self._price: Decimal = parse_price(price)
         self._starts_at: datetime = _validate_start(starts_at)
-        # Only reached when name, price and start are valid, so a rejected activity is not counted.
+        self._activity_id: str = new_id() if activity_id is None else _validate_activity_id(activity_id)
+        # Only reached when every value is valid, so a rejected activity is not counted.
         Activity.events_count += 1
 
     @property
@@ -63,13 +87,23 @@ class Activity:
         self._price = parse_price(value)
 
     @property
+    def city(self) -> str:
+        """The city where the activity takes place. It cannot change."""
+        return self._city
+
+    @property
+    def activity_id(self) -> str:
+        """The ID of the activity: fixed in the catalogue, or generated for a new one."""
+        return self._activity_id
+
+    @property
     def starts_at(self) -> datetime:
         """The start of the activity. It has no setter: an activity that is already part of a trip cannot move."""
         return self._starts_at
 
     def describe(self) -> str:
         return (
-            f'\nEvent: {self.name}\nLocation: {self.location}'
+            f'\nEvent: {self.name}\nCity: {self.city}\nLocation: {self.location}'
             f'\nStarts: {self.starts_at:%Y-%m-%d %H:%M}\nPrice: {self.price}'
         )
 
@@ -82,7 +116,9 @@ class Activity:
         The price is saved as text because JSON has no exact decimal type.
         """
         return {
+            'activity_id': self.activity_id,
             'name': self.name,
+            'city': self.city,
             'location': self.location,
             'price': str(self.price),
             'starts_at': self.starts_at.isoformat(),
@@ -100,8 +136,9 @@ class Activity:
 
 
 class GuideTour(Activity):
-    def __init__(self, name: str, location: str, price: Decimal | int | str, starts_at: datetime, tips_included: bool) -> None:
-        super().__init__(name, location, price, starts_at)
+    def __init__(self, name: str, city: str, location: str, price: Decimal | int | str,
+                 starts_at: datetime, tips_included: bool, activity_id: str | None = None) -> None:
+        super().__init__(name, city, location, price, starts_at, activity_id)
         self.tips_included: bool = tips_included
 
     def describe(self) -> str:
@@ -115,13 +152,14 @@ class GuideTour(Activity):
 
     @classmethod
     def to_activity(cls, data: dict) -> GuideTour:
-        return cls(data['name'], data['location'], price_from_json(data['price']), _start_from_json(data['starts_at']),
-                   data['tips_included'])
+        return cls(data['name'], data['city'], data['location'], price_from_json(data['price']),
+                   _start_from_json(data['starts_at']), data['tips_included'], data.get('activity_id'))
 
 
 class Pubcrawl(Activity):
-    def __init__(self, name: str, location: str, price: Decimal | int | str, starts_at: datetime, drinks_included: int) -> None:
-        super().__init__(name, location, price, starts_at)
+    def __init__(self, name: str, city: str, location: str, price: Decimal | int | str,
+                 starts_at: datetime, drinks_included: int, activity_id: str | None = None) -> None:
+        super().__init__(name, city, location, price, starts_at, activity_id)
         self.drinks_included: int = drinks_included
 
     def describe(self) -> str:
@@ -135,5 +173,5 @@ class Pubcrawl(Activity):
 
     @classmethod
     def to_activity(cls, data: dict) -> Pubcrawl:
-        return cls(data['name'], data['location'], price_from_json(data['price']), _start_from_json(data['starts_at']),
-                   data['drinks_included'])
+        return cls(data['name'], data['city'], data['location'], price_from_json(data['price']),
+                   _start_from_json(data['starts_at']), data['drinks_included'], data.get('activity_id'))

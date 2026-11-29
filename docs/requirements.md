@@ -32,25 +32,26 @@ Requirement IDs are grouped by area (`TRP-03`, `VCH-02`...), so adding a require
 
 | ID | Requirement | Status |
 |---|---|---|
-| ACT-01 | An activity has a name, a city, a venue, a price per person and a date and time. | Partly done (name, venue, price, date and time) |
+| ACT-01 | An activity has a name, a city, a venue, a price per person and a date and time. | Done |
 | ACT-02 | There are two kinds of activity, guided tour and pub crawl, and a new kind can be added without changing the existing ones. | Done |
 | ACT-03 | An activity is saved with its type and restored as an object of the right class. | Done |
 | ACT-04 | A price is a non-negative decimal with at most two decimals. A name cannot be empty or only spaces. Prices are saved as text (for example `"25.90"`), and files that saved them as numbers still load. | Done |
-| ACT-05 | Activities come from a catalogue maintained by the platform. Users choose activities, they do not create them. | Planned |
+| ACT-05 | Activities come from a catalogue maintained by the platform, stored in `catalog/activities.json`. Users choose activities, they do not create them. The catalogue can be browsed by city. | Done |
 | ACT-06 | An activity exists on its own and can belong to several trips. | Done |
+| ACT-07 | Each activity has an ID that is safe to use in a file name. The catalogue gives it a fixed ID and a new activity gets a generated one. | Done |
 
 ### 3.2 Trips (TRP)
 
 | ID | Requirement | Status |
 |---|---|---|
-| TRP-01 | A trip has a destination, a start date, an end date and a unique ID (a UUID stored as text). | Partly done (destination, dates, integer ID) |
+| TRP-01 | A trip has a destination, a start date, an end date and a unique ID (a UUID stored as text). | Done |
 | TRP-02 | The date and time of every activity must fall inside the trip dates, limits included. It is checked when the activity is added. | Done |
 | TRP-03 | The owner is added automatically as a participant. All participants have the same rights over the trip. | Planned |
 | TRP-04 | Participants are registered users stored by ID. A duplicate participant or the removal of an unknown one is rejected. | Done |
 | TRP-05 | A trip is a **draft** (activities and participants can change) or **purchased** (locked, nothing can change). | Done |
 | TRP-06 | The price per person is the sum of the prices of the activities. The total price is that amount multiplied by the number of participants. | Done |
-| TRP-07 | Each trip is saved in `data/trips/<trip_id>.json` and can be loaded by its ID. Loading a missing trip is an error. Old files without the new fields still load. | Planned |
-| TRP-08 | Showing a trip lists the names of its participants, not their IDs. | Planned |
+| TRP-07 | Each trip is saved in `data/trips/<trip_id>.json` and can be loaded by its ID. Loading a missing trip is an error. Files from earlier versions still load when a sensible value exists: a numeric `id_number` becomes the ID and an activity without a city takes the destination of its trip. | Done |
+| TRP-08 | Showing a trip lists the names of its participants, not their IDs. A participant without a saved user is shown by ID instead of failing. | Done |
 | TRP-09 | A trip can describe itself, calculate its cost and count its alcoholic activities. | Done |
 
 ### 3.3 Users (USR)
@@ -173,12 +174,15 @@ Every number below lives in one configuration module, so changing a rule never m
 | NFR-08 | No personal data is used as an identifier, and no passwords are stored in the first version. |
 | NFR-09 | Logic that depends on the date (birthdays, voucher expiry, new users, finished activities) receives the current date as a parameter, so it can be tested. |
 | NFR-10 | Every feature comes with automated tests. |
+| NFR-11 | Text files are read and written as UTF-8, so accents are the same on every system. |
 
 ## 6. Known limitations
 
 - The payment is simulated, and there are no passwords, cancellations or refunds.
 - Participants must be registered users, so children or older people without an account cannot be added as participants.
-- Trip IDs are integers assigned by hand until the repository step is done.
+- Users are saved by `User.save` and `User.load`, while trips use a `TripRepository`. A matching user repository will come with the services layer.
+- City names are compared without capitals but with accents, so `Malaga` and `Málaga` are different cities.
+- The catalogue is a sample file with fixed dates in 2027, and its activities are shared objects, so a trip can change them (see the price rule of the purchase step).
 - Trip files saved before trips had dates cannot be loaded: they are rejected with an error that names the missing field.
 - The `tips_included` field of a guided tour will be removed when tips are implemented, because a tip is a separate payment (see TIP-03).
 
@@ -201,3 +205,7 @@ Every number below lives in one configuration module, so changing a rule never m
 | D13 | The start of an activity cannot change once it is created, and it is the local time of the destination, without a time zone. | A trip can trust that its activities stay inside its dates. |
 | D14 | A trip price is split into `price_per_person` and `total_price`, which replace `event_total_cost`. | The old name was misleading once prices became per person. |
 | D15 | Trip files saved before trips had dates are rejected, and loading a missing trip raises an error. | Dates are mandatory and nothing sensible can be invented for old files, which only held demo data. |
+| D16 | The catalogue is a versioned file, `catalog/activities.json`, outside `data/`. | It is part of the product and not user data, so it must be in Git. |
+| D17 | A saved trip keeps a copy of its activities, with their IDs. | A purchased trip keeps its prices and times even if the catalogue changes. |
+| D18 | Trips are saved by a `TripRepository` and a trip no longer saves itself. | The model does not touch the disk and the repository can be replaced. |
+| D19 | Files from earlier versions still load when a sensible value exists. | A numeric ID becomes text and an activity without a city takes the destination of its trip. |
