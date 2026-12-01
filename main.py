@@ -17,6 +17,7 @@ from exceptions.errors import (
     ActivityNotInTripError,
     ActivityOutsideTripDatesError,
     DuplicateParticipantError,
+    EmptyTripError,
     InsufficientPointsError,
     InvalidActivityNameError,
     InvalidPriceError,
@@ -27,17 +28,22 @@ from exceptions.errors import (
     InvalidTypeError,
     InvalidPointsAmountError,
     InvalidTravelPointsBalanceError,
+    InvalidUserFileError,
     InvalidUserIdError,
+    NotTripOwnerError,
+    OwnerRemovalError,
     ParticipantNotFoundError,
     TripLockedError,
     TripNotFoundError,
     UserNotFoundError,
 )
+import config
 from models.activity import Activity, GuideTour, Pubcrawl
 from models.trip import Trip, TripStatus
 from models.user import User
 from repositories.activity_catalog import ActivityCatalog
 from repositories.trip_repository import TRIPS_DIR, TripRepository
+from services.purchase_service import purchase_trip
 from services.trip_service import describe_trip, participant_names
 
 DATA_DIR: str = "data"
@@ -47,6 +53,7 @@ TRIP_START: date = date(2027, 3, 12)
 TRIP_END: date = date(2027, 3, 16)
 MORNING: datetime = datetime(2027, 3, 14, 10, 0)
 NIGHT: datetime = datetime(2027, 3, 14, 21, 0)
+OWNER_ID: str = "ana-id"
 
 
 def demo_activities() -> None:
@@ -107,7 +114,7 @@ def demo_trip_persistence() -> None:
     """Trips: dates, price per person, alcohol-related count and a round trip through the repository."""
     historic_walk: GuideTour = GuideTour("Historic Walk", "La Valleta", "Central Square", Decimal("10.00"), MORNING, True)
     drinkers_night: Pubcrawl = Pubcrawl("Drinkers Night", "La Valleta", "The Dolphin Shire", Decimal("25.90"), NIGHT, 2)
-    malta: Trip = Trip("La Valleta", TRIP_START, TRIP_END, [historic_walk, drinkers_night], trip_id="malta-2027")
+    malta: Trip = Trip(OWNER_ID, "La Valleta", TRIP_START, TRIP_END, [historic_walk, drinkers_night], trip_id="malta-2027")
 
     repository: TripRepository = TripRepository()
     repository.save(malta)
@@ -131,7 +138,7 @@ def demo_trip_dates() -> None:
     """Trips: dates, the start of each activity and the rule that activities fall inside the trip."""
     # 1. Dates are mandatory and must be in order
     try:
-        Trip("Rome", TRIP_END, TRIP_START, [])
+        Trip(OWNER_ID, "Rome", TRIP_END, TRIP_START, [])
     except InvalidTripDatesError as e:
         print("1:", e)
 
@@ -142,7 +149,7 @@ def demo_trip_dates() -> None:
         print("2:", e)
 
     # 3. Activities inside the dates are accepted, the first and last day included
-    trip: Trip = Trip("La Valleta", TRIP_START, TRIP_END, [])
+    trip: Trip = Trip(OWNER_ID, "La Valleta", TRIP_START, TRIP_END, [])
     trip.add_activity(GuideTour("Opening Walk", "La Valleta", "Central Square", "10.00", datetime(2027, 3, 12, 0, 0), True))
     trip.add_activity(GuideTour("Farewell Walk", "La Valleta", "Central Square", "10.00", datetime(2027, 3, 16, 23, 59), True))
     print("3: activities in the trip:", [a.name for a in trip.activities])
@@ -163,8 +170,8 @@ def demo_trip_dates() -> None:
 
     # 6. The same activity can belong to two trips
     shared: GuideTour = GuideTour("Shared Walk", "La Valleta", "Central Square", "10.00", MORNING, True)
-    first: Trip = Trip("La Valleta", TRIP_START, TRIP_END, [shared])
-    second: Trip = Trip("La Valleta", date(2027, 3, 14), date(2027, 3, 14), [shared])
+    first: Trip = Trip(OWNER_ID, "La Valleta", TRIP_START, TRIP_END, [shared])
+    second: Trip = Trip(OWNER_ID, "La Valleta", date(2027, 3, 14), date(2027, 3, 14), [shared])
     print("6: same object in both trips:", first.activities[0] is second.activities[0])
 
     # 7. A trip saved before trips had dates cannot be loaded, and the error names the field
@@ -178,25 +185,24 @@ def demo_trip_lifecycle() -> None:
     """Trips: draft and purchased, the lock on purchased trips and the price per person."""
     walk: GuideTour = GuideTour("Historic Walk", "La Valleta", "Central Square", "10.00", MORNING, True)
     night: Pubcrawl = Pubcrawl("Drinkers Night", "La Valleta", "The Dolphin Shire", "25.90", NIGHT, 2)
-    trip: Trip = Trip("La Valleta", TRIP_START, TRIP_END, [walk, night])
+    trip: Trip = Trip(OWNER_ID, "La Valleta", TRIP_START, TRIP_END, [walk, night])
 
     # 1. A new trip is a draft and can be edited
     print("1: status:", trip.status.value)
-    trip.add_participant("ana")
-    trip.add_participant("luis")
+    trip.add_participant("luis")  # the owner (ana-id) is already a participant
 
     # 2. Every price is per person, and the total depends on the participants
     print("2: price per person:", trip.price_per_person(), "| total for", len(trip.participant_ids), "people:", trip.total_price())
 
     # 3. Once purchased the trip is locked
-    trip.mark_purchased()
+    trip.mark_purchased(trip.total_price())
     print("3: status:", trip.status.value, "| is purchased:", trip.status is TripStatus.PURCHASED)
     for label, change in (
         ("add an activity", lambda: trip.add_activity(walk)),
         ("remove an activity", lambda: trip.remove_activity(walk)),
         ("add a participant", lambda: trip.add_participant("eva")),
-        ("remove a participant", lambda: trip.remove_participant("ana")),
-        ("purchase again", trip.mark_purchased),
+        ("remove a participant", lambda: trip.remove_participant("luis")),
+        ("purchase again", lambda: trip.mark_purchased("1.00")),
     ):
         try:
             change()
@@ -230,7 +236,7 @@ def demo_catalog() -> None:
         print("3:", e)
 
     # 4. Building a trip from the catalogue: the dates rule still applies
-    trip: Trip = Trip("La Valleta", TRIP_START, TRIP_END, [])
+    trip: Trip = Trip(OWNER_ID, "La Valleta", TRIP_START, TRIP_END, [])
     trip.add_activity(catalog.get("valletta-historic-walk"))
     trip.add_activity(catalog.get("valletta-drinkers-night"))
     print("4: price per person:", trip.price_per_person())
@@ -246,8 +252,8 @@ def demo_trip_repository() -> None:
     repository: TripRepository = TripRepository(os.path.join(DATA_DIR, "demo_trips"))
 
     # 1. Every trip has a unique ID and its own file
-    first: Trip = Trip("La Valleta", TRIP_START, TRIP_END, [])
-    second: Trip = Trip("Rome", TRIP_START, TRIP_END, [])
+    first: Trip = Trip(OWNER_ID, "La Valleta", TRIP_START, TRIP_END, [])
+    second: Trip = Trip(OWNER_ID, "Rome", TRIP_START, TRIP_END, [])
     repository.save(first)
     repository.save(second)
     print("1: saved IDs:", len(repository.list_ids()), "| first ID:", first.trip_id)
@@ -279,16 +285,95 @@ def demo_trip_repository() -> None:
     shutil.rmtree(users_dir, ignore_errors=True)
 
 
+def demo_purchase() -> None:
+    """Purchase: the owner pays, the trip is locked, the counters grow and the points are earned."""
+    ana: User = User("Ana", "Lopez", date(2000, 3, 10), "Murcia", "Spain", ["es"], user_id=OWNER_ID)
+    luis: User = User("Luis", "Gil", date(1990, 1, 3), "Madrid", "Spain", ["es", "en"], user_id="luis-id")
+    walk: GuideTour = GuideTour("Historic Walk", "La Valleta", "Central Square", "10.00", MORNING, True)
+    night: Pubcrawl = Pubcrawl("Drinkers Night", "La Valleta", "The Dolphin Shire", "25.90", NIGHT, 2)
+    print(f"Rules: {config.POINTS_PER_TRIP} points per trip from {config.MIN_TRIP_PRICE_FOR_POINTS} euros")
+
+    # 1. The owner is the first participant, and cannot leave
+    trip: Trip = Trip(ana.user_id, "La Valleta", TRIP_START, TRIP_END, [walk, night])
+    trip.add_participant(luis.user_id)
+    print("1: participants:", trip.participant_ids, "| price per person:", trip.price_per_person(), "| total:", trip.total_price())
+    try:
+        trip.remove_participant(ana.user_id)
+    except OwnerRemovalError as e:
+        print("   ", e)
+
+    # 2. Only the owner can purchase
+    try:
+        purchase_trip(trip, luis)
+    except NotTripOwnerError as e:
+        print("2:", e)
+    print("   nothing changed:", trip.status.value, "|", luis.trips_purchased, "purchases")
+
+    # 3. The purchase
+    receipt = purchase_trip(trip, ana)
+    print("3:", receipt)
+    print(f"   Ana now has {ana.trips_purchased} trip, {ana.total_paid} euros paid and {ana.travel_points} points")
+    print("   trip:", trip.status.value, "| amount paid:", trip.amount_paid)
+
+    # 4. Purchasing again is rejected and nothing is counted twice
+    try:
+        purchase_trip(trip, ana)
+    except TripLockedError as e:
+        print("4:", e)
+    print("   Ana still has", ana.trips_purchased, "trip and", ana.travel_points, "points")
+
+    # 5. A trip below the minimum price counts as a purchase but gives no points
+    cheap: Trip = Trip(ana.user_id, "La Valleta", TRIP_START, TRIP_END, [GuideTour("Cheap Walk", "La Valleta", "Square", "9.00", MORNING, False)])
+    receipt = purchase_trip(cheap, ana)
+    print(f"5: paid {receipt.amount_paid}, points earned: {receipt.points_earned} | Ana: {ana.trips_purchased} trips, {ana.travel_points} points")
+
+    # 6. A trip with no activities cannot be purchased
+    try:
+        purchase_trip(Trip(ana.user_id, "Rome", TRIP_START, TRIP_END, []), ana)
+    except EmptyTripError as e:
+        print("6:", e)
+
+
+def demo_birthday_points() -> None:
+    """Birthday points: once per birthday, never before the first one after registering."""
+    ana: User = User("Ana", "Lopez", date(2000, 3, 10), "Murcia", "Spain", ["es"], user_id="ana", registered_on=date(2026, 1, 1))
+    print("Registered on", ana.registered_on, "| birthday on 10 March")
+
+    for today in (date(2026, 3, 9), date(2026, 3, 10), date(2026, 3, 10), date(2027, 3, 9), date(2027, 3, 10), date(2030, 7, 1)):
+        given: int = ana.award_birthday_points(today)
+        print(f"  login on {today}: +{given} points -> {ana.travel_points} (last award year: {ana.last_birthday_award_year})")
+
+    # Someone born on 29 February celebrates on the 28th in the years without a 29 February
+    leap: User = User("Leo", "Gil", date(2000, 2, 29), "Madrid", "Spain", ["es"], registered_on=date(2026, 6, 1))
+    print("Born on 29 February:")
+    for today in (date(2027, 2, 27), date(2027, 2, 28), date(2028, 2, 28), date(2028, 2, 29)):
+        print(f"  login on {today}: +{leap.award_birthday_points(today)} points")
+
+    # An older file has no registration day: the user counts as registered today
+    old: dict = ana.to_dict()
+    for field in ("registered_on", "trips_purchased", "total_paid", "last_birthday_award_year"):
+        del old[field]
+    print("Older file loads with registered_on =", User.from_dict(old).registered_on == date.today() and "today")
+
+    # A value that makes no sense is rejected and the error names the field
+    broken: dict = ana.to_dict()
+    broken["trips_purchased"] = -1
+    try:
+        User.from_dict(broken)
+    except InvalidUserFileError as e:
+        print("Rejected:", e)
+
+
 def demo_participants() -> None:
     """Trips: how a trip manages its participants."""
     activity: GuideTour = GuideTour("Historic Walk", "La Valleta", "Central Square", Decimal("10.00"), MORNING, True)
 
     # 1. A trip without participants starts empty
-    trip01: Trip = Trip("Rome", TRIP_START, TRIP_END, [activity])
+    trip01: Trip = Trip(OWNER_ID, "Rome", TRIP_START, TRIP_END, [activity])
     print("1:", trip01.participant_ids)
 
     # 2. Two trips: adding to one must not affect the other
-    trip02: Trip = Trip("Paris", TRIP_START, TRIP_END, [])
+    trip02: Trip = Trip(OWNER_ID, "Paris", TRIP_START, TRIP_END, [])
     trip01.add_participant("a")
     print("2: trip01 =", trip01.participant_ids, "| trip02 =", trip02.participant_ids)
 
@@ -315,7 +400,7 @@ def demo_participants() -> None:
 
     # 7. The constructor copies the list it receives
     ids: list[str] = ["a", "b"]
-    trip03: Trip = Trip("Lima", TRIP_START, TRIP_END, [], ids)
+    trip03: Trip = Trip(OWNER_ID, "Lima", TRIP_START, TRIP_END, [], ids)
     ids.append("c")
     print("7: trip03 =", trip03.participant_ids, "| original list =", ids)
 
@@ -325,7 +410,7 @@ def demo_participant_persistence() -> None:
     repository: TripRepository = TripRepository()
 
     # Round trip
-    trip: Trip = Trip("Malta", TRIP_START, TRIP_END, [], trip_id="participants-demo")
+    trip: Trip = Trip(OWNER_ID, "Malta", TRIP_START, TRIP_END, [], trip_id="participants-demo")
     trip.add_participant("a")
     trip.add_participant("b")
     repository.save(trip)
@@ -338,15 +423,26 @@ def demo_participant_persistence() -> None:
     except DuplicateParticipantError as e:
         print("Duplicate rejected:", e)
 
-    # Older format: a file without the participant_ids and status fields
+    # Older format: no owner_id and no status. The first participant becomes the owner
     os.makedirs(TRIPS_DIR, exist_ok=True)
     with open(os.path.join(TRIPS_DIR, "2334.json"), "w", encoding="utf-8") as f:
         json.dump({
-            "id_number": 2334, "destination": "La Valleta",
+            "id_number": 2334, "destination": "La Valleta", "participant_ids": ["luis-id", "eva-id"],
             "start_date": "2027-03-12", "end_date": "2027-03-16", "activities": [],
         }, f)
     old_trip: Trip = repository.load("2334")
-    print("Old file loaded:", old_trip.trip_id, old_trip.destination, old_trip.participant_ids)  # 2334 La Valleta []
+    print("Old file loaded:", old_trip.trip_id, "| owner:", old_trip.owner_id, "|", old_trip.participant_ids)
+
+    # An old file with no owner and no participants cannot be loaded: there is nobody to take the owner from
+    with open(os.path.join(TRIPS_DIR, "2335.json"), "w", encoding="utf-8") as f:
+        json.dump({
+            "id_number": 2335, "destination": "Rome",
+            "start_date": "2027-03-12", "end_date": "2027-03-16", "activities": [],
+        }, f)
+    try:
+        repository.load("2335")
+    except InvalidTripFileError as e:
+        print("Rejected:", e)
 
 
 def demo_user_points() -> None:
@@ -466,6 +562,8 @@ DEMOS: dict[str, Callable[[], None]] = {
     "trip-repository": demo_trip_repository,
     "trip-dates": demo_trip_dates,
     "trip-lifecycle": demo_trip_lifecycle,
+    "purchase": demo_purchase,
+    "birthday-points": demo_birthday_points,
     "participants": demo_participants,
     "participant-persistence": demo_participant_persistence,
     "user-points": demo_user_points,
