@@ -46,7 +46,7 @@ Requirement IDs are grouped by area (`TRP-03`, `VCH-02`...), so adding a require
 |---|---|---|
 | TRP-01 | A trip has a destination, a start date, an end date and a unique ID (a UUID stored as text). | Done |
 | TRP-02 | The date and time of every activity must fall inside the trip dates, limits included. It is checked when the activity is added. | Done |
-| TRP-03 | The owner is added automatically as a participant. All participants have the same rights over the trip. | Planned |
+| TRP-03 | The owner is added automatically as the first participant and cannot be removed from the trip. All participants have the same rights over the trip. | Done |
 | TRP-04 | Participants are registered users stored by ID. A duplicate participant or the removal of an unknown one is rejected. | Done |
 | TRP-05 | A trip is a **draft** (activities and participants can change) or **purchased** (locked, nothing can change). | Done |
 | TRP-06 | The price per person is the sum of the prices of the activities. The total price is that amount multiplied by the number of participants. | Done |
@@ -58,30 +58,31 @@ Requirement IDs are grouped by area (`TRP-03`, `VCH-02`...), so adding a require
 
 | ID | Requirement | Status |
 |---|---|---|
-| USR-01 | A user has a name, a surname, a birth date, a city, a country, languages and a registration date. | Partly done (registration date missing) |
+| USR-01 | A user has a name, a surname, a birth date, a city, a country, languages and a registration date. | Done |
 | USR-02 | Each user has a unique ID (a UUID). No personal data is used as an identifier. | Done |
 | USR-03 | The age is calculated from the birth date. | Done |
 | USR-04 | Languages are ISO 639-1 codes (`en`, `es`) and are validated. | Planned |
 | USR-05 | Each user is saved in its own file, `data/users/<user_id>.json`. The ID is validated before it is used as a file name. | Done |
 | USR-06 | In the first version there are no passwords: a profile is created or an existing one is selected. | Planned |
-| USR-07 | A user keeps two counters: trips purchased and total amount paid. | Planned |
+| USR-07 | A user keeps two counters: trips purchased and total amount paid. They change only when a trip is purchased. | Done |
 
 ### 3.4 Purchase (PUR)
 
 | ID | Requirement | Status |
 |---|---|---|
-| PUR-01 | Only the owner buys a draft trip and pays its full price after discounts. | Planned |
-| PUR-02 | The payment is simulated. No payment data is stored. | Planned |
-| PUR-03 | A purchase locks the trip, adds one to the trips purchased, adds the amount actually paid to the total paid, awards the points and uses up the points and the voucher that were applied. A rejected purchase changes nothing. | Planned |
-| PUR-04 | The first version has no cancellations and no refunds. | Planned |
+| PUR-01 | Only the owner buys a draft trip and pays its full price after discounts. | Partly done (discounts come later) |
+| PUR-02 | The payment is simulated. No payment data is stored. | Done |
+| PUR-03 | A purchase locks the trip, adds one to the trips purchased, adds the amount actually paid to the total paid, awards the points and uses up the points and the voucher that were applied. A rejected purchase changes nothing. The trip keeps a record of the amount paid. | Partly done (points and vouchers used come later) |
+| PUR-04 | The first version has no cancellations and no refunds. | Done |
+| PUR-05 | A trip needs at least one activity to be purchased. | Done |
 
 ### 3.5 Points (PNT)
 
 | ID | Requirement | Status |
 |---|---|---|
 | PNT-01 | Points change only by earning or redeeming. The balance is never negative and invalid amounts are rejected. | Done |
-| PNT-02 | The owner earns a fixed number of points for each trip purchased, only if the trip price reaches a minimum. | Planned |
-| PNT-03 | A user earns points on their birthday, once per year. The first award comes after the first birthday following registration and it is granted at login. Someone born on 29 February celebrates on 28 February in years that are not leap years. | Planned |
+| PNT-02 | The owner earns a fixed number of points for each trip purchased, only if the total price of the trip, before any discount, reaches a minimum. | Done |
+| PNT-03 | A user earns points on their birthday, once per year. The first award comes after the first birthday following registration and it is granted at login. Someone born on 29 February celebrates on 28 February in years that are not leap years. If several birthdays pass without a login, only the latest one is awarded. | Done |
 | PNT-04 | A host earns points from the tips received (see TIP-04). | Planned |
 
 ### 3.6 Discounts (DSC)
@@ -145,7 +146,7 @@ Every number below lives in one configuration module, so changing a rule never m
 | Value | Content | Status |
 |---|---|---|
 | Points per purchased trip | 40 | Agreed |
-| Minimum trip price to earn those points | not defined yet | To define |
+| Minimum trip price to earn those points | 25.00 € | Provisional |
 | Points per birthday | 20 | Agreed |
 | Points for a 1 % discount | 10 | Agreed |
 | Maximum total discount | 30 % | Agreed |
@@ -180,6 +181,9 @@ Every number below lives in one configuration module, so changing a rule never m
 
 - The payment is simulated, and there are no passwords, cancellations or refunds.
 - Participants must be registered users, so children or older people without an account cannot be added as participants.
+- A purchase changes a `Trip` and a `User` in memory, and saving both files is up to the caller. A crash between the two saves could leave them out of step.
+- `User.age` and the default registration date read the clock, while the rest of the date logic (birthdays) receives the date as a parameter.
+- A user without a registration date in an older file counts as registered when the file is loaded, so there are no points for the past.
 - Users are saved by `User.save` and `User.load`, while trips use a `TripRepository`. A matching user repository will come with the services layer.
 - City names are compared without capitals but with accents, so `Malaga` and `Málaga` are different cities.
 - The catalogue is a sample file with fixed dates in 2027, and its activities are shared objects, so a trip can change them (see the price rule of the purchase step).
@@ -209,3 +213,8 @@ Every number below lives in one configuration module, so changing a rule never m
 | D17 | A saved trip keeps a copy of its activities, with their IDs. | A purchased trip keeps its prices and times even if the catalogue changes. |
 | D18 | Trips are saved by a `TripRepository` and a trip no longer saves itself. | The model does not touch the disk and the repository can be replaced. |
 | D19 | Files from earlier versions still load when a sensible value exists. | A numeric ID becomes text and an activity without a city takes the destination of its trip. |
+| D20 | A trip has an owner from the moment it is created. A file from an earlier version takes its first participant as the owner, and is rejected if it has none. | The owner is always a participant. Nobody can be invented for a trip without people. |
+| D21 | The price that decides whether a trip earns points is the total price before discounts. | A discount must not make the owner lose the points of the purchase. |
+| D22 | If several birthdays pass without a login, only the latest one gives points. | It is the simplest rule and it is consistent with points that are lost when they are not used. |
+| D23 | A trip without activities cannot be purchased. | There would be nothing to pay for and it would count as a purchase. |
+| D24 | A trip records the amount paid at the moment of the purchase. | The price of a shared activity can change later, but what was paid cannot. |

@@ -51,6 +51,7 @@ The current codebase models trips, activities and users:
 
 - Activity hierarchy (`Activity`, `GuideTour`, `Pubcrawl`) with polymorphic behaviour
 - Trip management with dates, a draft and purchased lifecycle, and the price per person and in total
+- Trip owner and purchase with a simulated payment: the owner pays, the trip is locked, and points are earned for each trip and on birthdays
 - Trip participants, stored as user IDs, with duplicates and unknown participants rejected
 - Users with a unique ID, an age calculated from their birth date and a travel points balance that can only change by earning or redeeming points
 - JSON persistence: one file per trip and one per user, loaded by ID, with each activity restored to its correct class
@@ -67,7 +68,7 @@ The current codebase models trips, activities and users:
 - [x] Decimal prices and input validation
 - [x] Trip dates and lifecycle (draft and purchased)
 - [x] Activity catalogue and trip repositories
-- [ ] Trip purchase and points
+- [x] Trip purchase and points
 - [ ] Console interface with loyalty dashboard (first usable version)
 - [ ] Discounts and vouchers for new users
 - [ ] Host profiles and tips
