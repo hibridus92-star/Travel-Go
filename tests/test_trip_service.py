@@ -17,19 +17,20 @@ def users_dir(tmp_path: Path) -> str:
     return directory
 
 
-def trip_with(*user_ids: str) -> Trip:
-    trip: Trip = Trip("La Valleta", date(2027, 3, 12), date(2027, 3, 16), [], trip_id="trip-1")
-    for user_id in user_ids:
+def trip_with(owner_id: str, *other_ids: str) -> Trip:
+    trip: Trip = Trip(owner_id, "La Valleta", date(2027, 3, 12), date(2027, 3, 16), [], trip_id="trip-1")
+    for user_id in other_ids:
         trip.add_participant(user_id)
     return trip
 
 
 def test_names_follow_the_order_of_the_participants(users_dir: str) -> None:
+    # The owner always comes first, then the others in the order they were added.
     assert participant_names(trip_with("luis-id", "ana-id"), users_dir) == ["Luis Gil", "Ana Lopez"]
 
 
-def test_a_trip_without_participants_has_no_names(users_dir: str) -> None:
-    assert participant_names(trip_with(), users_dir) == []
+def test_a_trip_with_only_its_owner_has_one_name(users_dir: str) -> None:
+    assert participant_names(trip_with("ana-id"), users_dir) == ["Ana Lopez"]
 
 
 def test_a_participant_without_a_saved_user_is_shown_by_id(users_dir: str) -> None:
@@ -46,6 +47,6 @@ def test_describe_trip_shows_names_and_not_ids(users_dir: str) -> None:
 
 
 def test_the_trip_is_not_changed_by_describing_it(users_dir: str) -> None:
-    trip: Trip = trip_with("ana-id")
+    trip: Trip = trip_with("ana-id", "luis-id")
     describe_trip(trip, users_dir)
-    assert trip.participant_ids == ["ana-id"]
+    assert trip.participant_ids == ["ana-id", "luis-id"]

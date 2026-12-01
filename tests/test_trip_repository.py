@@ -27,7 +27,7 @@ def repository(tmp_path: Path) -> TripRepository:
 
 
 def make_trip(trip_id: str, destination: str = "La Valleta") -> Trip:
-    return Trip(destination, START, END, [], trip_id=trip_id)
+    return Trip("owner-1", destination, START, END, [], trip_id=trip_id)
 
 
 # --- saving ---------------------------------------------------------------
@@ -49,13 +49,13 @@ def test_saving_again_replaces_the_previous_version(repository: TripRepository) 
     trip.add_participant("ana")
     repository.save(trip)
 
-    assert repository.load("a").participant_ids == ["ana"]
+    assert repository.load("a").participant_ids == ["owner-1", "ana"]
     assert repository.list_ids() == ["a"]
 
 
 def test_the_file_is_plain_json_with_text_values(tmp_path: Path, repository: TripRepository,
                                                    walk: GuideTour, pub_night: Pubcrawl) -> None:
-    repository.save(Trip("La Valleta", START, END, [walk, pub_night], trip_id="a"))
+    repository.save(Trip("owner-1", "La Valleta", START, END, [walk, pub_night], trip_id="a"))
 
     saved: dict = json.loads((tmp_path / "trips" / "a.json").read_text(encoding="utf-8"))
 
@@ -83,15 +83,18 @@ def test_a_file_written_by_hand_in_utf8_with_accents_loads(tmp_path: Path, repos
 # --- loading --------------------------------------------------------------
 
 def test_load_returns_the_saved_trip(repository: TripRepository, walk: GuideTour, pub_night: Pubcrawl) -> None:
-    trip: Trip = Trip("La Valleta", START, END, [walk, pub_night], trip_id="malta-2027")
+    trip: Trip = Trip("owner-1", "La Valleta", START, END, [walk, pub_night], trip_id="malta-2027")
     trip.add_participant("a")
     trip.add_participant("b")
-    trip.mark_purchased()
+    trip.mark_purchased("107.70")
     repository.save(trip)
 
     loaded: Trip = repository.load("malta-2027")
 
     assert loaded.to_dict() == trip.to_dict()
+    assert loaded.owner_id == "owner-1"
+    assert loaded.participant_ids == ["owner-1", "a", "b"]
+    assert loaded.amount_paid == Decimal("107.70")
     assert loaded.status is TripStatus.PURCHASED
     assert isinstance(loaded.activities[0], GuideTour)
     assert isinstance(loaded.activities[1], Pubcrawl)

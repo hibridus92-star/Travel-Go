@@ -6,13 +6,18 @@ from decimal import Decimal
 from enum import Enum
 
 from models.activity import Activity, Pubcrawl
-from models.identifiers import new_id
+from models.identifiers import is_safe_id, new_id
+from models.money import parse_price
 from exceptions.errors import (
     ActivityNotInTripError,
     ActivityOutsideTripDatesError,
     DuplicateParticipantError,
+    EmptyTripError,
+    InvalidPriceError,
     InvalidTripDatesError,
     InvalidTripFileError,
+    InvalidUserIdError,
+    OwnerRemovalError,
     ParticipantNotFoundError,
     TripLockedError,
 )
@@ -39,6 +44,16 @@ def _read_trip_id(data: dict) -> str:
     raise InvalidTripFileError('trip_id', "the field is missing")
 
 
+def _read_owner_id(data: dict) -> str:
+    """Read the owner. Files saved before trips had an owner take the first participant."""
+    if 'owner_id' in data:
+        return data['owner_id']
+    participants: list = data.get('participant_ids', [])
+    if participants:
+        return participants[0]
+    raise InvalidTripFileError('owner_id', "the field is missing and there is no participant to take it from")
+
+
 def _read_date(data: dict, field: str) -> date:
     """Read a date saved as text in ISO format (for example '2027-03-12')."""
     try:
@@ -54,6 +69,7 @@ def _read_date(data: dict, field: str) -> date:
 class Trip:
     def __init__(
         self,
+        owner_id: str,
         destination: str,
         start_date: date,
         end_date: date,
@@ -61,12 +77,16 @@ class Trip:
         participant_ids: list[str] | None = None,
         trip_id: str | None = None,
     ) -> None:
+        if not is_safe_id(owner_id):
+            raise InvalidUserIdError(owner_id)
         if not (_is_plain_date(start_date) and _is_plain_date(end_date)):
             raise InvalidTripDatesError(start_date, end_date, "both must be dates without a time")
         if start_date > end_date:
             raise InvalidTripDatesError(start_date, end_date, "the trip cannot start after it ends")
 
         self._trip_id: str = new_id() if trip_id is None else trip_id
+        self._owner_id: str = owner_id
+        self._amount_paid: Decimal | None = None
         self.destination: str = destination
         self._start_date: date = start_date
         self._end_date: date = end_date
@@ -78,6 +98,9 @@ class Trip:
         self._participant_ids: list[str] = (
             list(participant_ids) if participant_ids is not None else []
         )
+        # The owner is always a participant, and comes first
+        if owner_id not in self._participant_ids:
+            self._participant_ids.insert(0, owner_id)
 
     # --- read-only data ---------------------------------------------------
 
@@ -85,6 +108,20 @@ class Trip:
     def trip_id(self) -> str:
         """The unique ID of the trip. It is also the name of its file."""
         return self._trip_id
+
+    @property
+    def owner_id(self) -> str:
+        """The ID of the user who books the trip. The owner pays and cannot leave the trip."""
+        return self._owner_id
+
+    @property
+    def amount_paid(self) -> Decimal | None:
+        """What was paid when the trip was purchased, or None while it is a draft.
+
+        It is a record made at the moment of the purchase, so it does not change if the price
+        of a shared activity changes later.
+        """
+        return self._amount_paid
 
     @property
     def start_date(self) -> date:
@@ -151,6 +188,8 @@ class Trip:
     def remove_participant(self, user_id: str) -> None:
         """Remove a participant from a draft trip."""
         self._check_editable("remove a participant")
+        if user_id == self._owner_id:
+            raise OwnerRemovalError(user_id)
         if user_id not in self._participant_ids:
             raise ParticipantNotFoundError(user_id)
 
@@ -158,11 +197,18 @@ class Trip:
 
     # --- lifecycle --------------------------------------------------------
 
-    def mark_purchased(self) -> None:
-        """Lock the trip. The purchase itself (payment and points) is not handled here."""
+    def mark_purchased(self, amount_paid: Decimal | int | str) -> None:
+        """Lock the trip and record what was paid for it.
+
+        The payment and the points of the buyer are handled by services.purchase_service.
+        """
         self._check_editable("purchase it again")
+        if not self._activities:
+            raise EmptyTripError(self._trip_id)
+        amount: Decimal = parse_price(amount_paid)  # validate before changing anything
 
         self._status = TripStatus.PURCHASED
+        self._amount_paid = amount
 
     # --- prices -----------------------------------------------------------
 
@@ -187,8 +233,11 @@ class Trip:
         """
         shown: list[str] = participant_names if participant_names is not None else self._participant_ids
         people: str = ", ".join(shown) if shown else "none"
+        state: str = self._status.value
+        if self._amount_paid is not None:
+            state += f", paid {self._amount_paid}"
         description: str = (
-            f"Trip to {self.destination}, {self._start_date} to {self._end_date} ({self._status.value})"
+            f"Trip to {self.destination}, {self._start_date} to {self._end_date} ({state})"
             f"\nParticipants: {people}"
         )
         for activity in self._activities:
@@ -207,10 +256,12 @@ class Trip:
         activities_as_dicts: list[dict] = [activity.to_dict() for activity in self._activities]
         return {
             'trip_id': self._trip_id,
+            'owner_id': self._owner_id,
             'destination': self.destination,
             'start_date': self._start_date.isoformat(),
             'end_date': self._end_date.isoformat(),
             'status': self._status.value,
+            'amount_paid': None if self._amount_paid is None else str(self._amount_paid),
             'activities': activities_as_dicts,
             'participant_ids': self.participant_ids
         }
@@ -219,6 +270,7 @@ class Trip:
     def from_dict(cls, data: dict) -> Trip:
         """Build a trip from a dictionary. A missing or unreadable field raises InvalidTripFileError."""
         trip_id: str = _read_trip_id(data)
+        owner_id: str = _read_owner_id(data)
         start_date: date = _read_date(data, 'start_date')
         end_date: date = _read_date(data, 'end_date')
         try:
@@ -228,7 +280,7 @@ class Trip:
                 Activity.activity_from_dict({'city': destination, **a}) for a in data['activities']
             ]
             trip: Trip = cls(
-                destination, start_date, end_date, activities, data.get('participant_ids', []), trip_id,
+                owner_id, destination, start_date, end_date, activities, data.get('participant_ids', []), trip_id,
             )
         except KeyError as error:
             raise InvalidTripFileError(str(error.args[0]), "the field is missing") from None
@@ -239,4 +291,15 @@ class Trip:
             trip._status = TripStatus(saved_status)
         except ValueError:
             raise InvalidTripFileError('status', f"{saved_status!r} is not a valid status") from None
+
+        saved_amount: object = data.get('amount_paid')
+        if saved_amount is not None:
+            if trip._status is TripStatus.DRAFT:
+                raise InvalidTripFileError('amount_paid', "a trip that is still a draft has no amount paid")
+            try:
+                trip._amount_paid = parse_price(saved_amount)  # type: ignore[arg-type]
+            except InvalidPriceError:
+                raise InvalidTripFileError('amount_paid', f"{saved_amount!r} is not an amount of money") from None
+        elif trip._status is TripStatus.PURCHASED:
+            trip._amount_paid = trip.total_price()  # purchased before the amount was recorded: best value known
         return trip

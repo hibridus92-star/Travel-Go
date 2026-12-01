@@ -22,14 +22,15 @@ def datetime_at(hour: int) -> datetime:
 
 
 def make_trip(activities: list, participant_ids: list | None = None) -> Trip:
-    return Trip("La Valleta", START, END, activities, participant_ids, "trip-1")
+    """A trip owned by 'owner-1'. The owner is added to the participants by the trip itself."""
+    return Trip("owner-1", "La Valleta", START, END, activities, participant_ids, "trip-1")
 
 
 # --- trip ID --------------------------------------------------------------
 
 def test_a_new_trip_gets_a_unique_id() -> None:
-    first: Trip = Trip("Rome", START, END, [])
-    second: Trip = Trip("Rome", START, END, [])
+    first: Trip = Trip("owner-1", "Rome", START, END, [])
+    second: Trip = Trip("owner-1", "Rome", START, END, [])
     assert first.trip_id != second.trip_id
 
 
@@ -65,23 +66,24 @@ def test_price_per_person_of_a_trip_without_activities_is_zero() -> None:
 
 
 def test_total_price_is_the_price_per_person_times_the_participants(walk: GuideTour, pub_night: Pubcrawl) -> None:
-    trip: Trip = make_trip([walk, pub_night], ["a", "b", "c"])
+    trip: Trip = make_trip([walk, pub_night], ["b", "c"])  # the owner and two more people
     assert trip.total_price() == Decimal("107.70")  # 35.90 x 3
 
 
 def test_total_price_follows_the_number_of_participants(walk: GuideTour) -> None:
     trip: Trip = make_trip([walk])
+    assert trip.total_price() == Decimal("10.00")  # the owner alone
     trip.add_participant("a")
-    assert trip.total_price() == Decimal("10.00")
-    trip.add_participant("b")
     assert trip.total_price() == Decimal("20.00")
+    trip.add_participant("b")
+    assert trip.total_price() == Decimal("30.00")
     trip.remove_participant("a")
-    assert trip.total_price() == Decimal("10.00")
+    assert trip.total_price() == Decimal("20.00")
 
 
-def test_total_price_without_participants_is_zero(walk: GuideTour) -> None:
-    # Once trips have an owner (a later step) a trip always has at least one participant.
-    assert make_trip([walk]).total_price() == Decimal("0.00")
+def test_a_trip_without_activities_costs_nothing_whoever_joins() -> None:
+    trip: Trip = make_trip([], ["a", "b"])
+    assert trip.total_price() == Decimal("0.00")
 
 
 def test_alcoholic_events_counts_only_pubcrawls(walk: GuideTour, pub_night: Pubcrawl) -> None:
@@ -101,29 +103,28 @@ def test_describe_shows_the_participant_names_when_they_are_given() -> None:
     assert "id-1" not in text
 
 
-def test_describe_falls_back_to_the_ids_and_to_none() -> None:
-    assert "Participants: id-1, id-2" in make_trip([], ["id-1", "id-2"]).describe()
-    assert "Participants: none" in make_trip([]).describe()
+def test_describe_falls_back_to_the_ids_when_no_names_are_given() -> None:
+    assert "Participants: owner-1, id-1, id-2" in make_trip([], ["id-1", "id-2"]).describe()
 
 
 # --- participants ---------------------------------------------------------
 
-def test_a_new_trip_has_no_participants(walk: GuideTour) -> None:
-    assert make_trip([walk]).participant_ids == []
+def test_a_new_trip_has_only_its_owner_as_a_participant(walk: GuideTour) -> None:
+    assert make_trip([walk]).participant_ids == ["owner-1"]
 
 
 def test_participants_are_not_shared_between_trips() -> None:
     first: Trip = make_trip([])
-    second: Trip = Trip("Paris", START, END, [])
+    second: Trip = Trip("owner-1", "Paris", START, END, [])
     first.add_participant("a")
-    assert second.participant_ids == []
+    assert second.participant_ids == ["owner-1"]
 
 
 def test_participants_keep_their_order() -> None:
     trip: Trip = make_trip([])
     trip.add_participant("a")
     trip.add_participant("b")
-    assert trip.participant_ids == ["a", "b"]
+    assert trip.participant_ids == ["owner-1", "a", "b"]
 
 
 def test_duplicate_participant_is_rejected_and_the_list_is_unchanged() -> None:
@@ -132,7 +133,7 @@ def test_duplicate_participant_is_rejected_and_the_list_is_unchanged() -> None:
     with pytest.raises(DuplicateParticipantError) as error:
         trip.add_participant("a")
     assert error.value.user_id == "a"
-    assert trip.participant_ids == ["a"]
+    assert trip.participant_ids == ["owner-1", "a"]
 
 
 def test_removing_a_participant() -> None:
@@ -140,7 +141,7 @@ def test_removing_a_participant() -> None:
     trip.add_participant("a")
     trip.add_participant("b")
     trip.remove_participant("a")
-    assert trip.participant_ids == ["b"]
+    assert trip.participant_ids == ["owner-1", "b"]
 
 
 def test_removing_someone_who_is_not_there_is_rejected() -> None:
@@ -149,7 +150,7 @@ def test_removing_someone_who_is_not_there_is_rejected() -> None:
     with pytest.raises(ParticipantNotFoundError) as error:
         trip.remove_participant("z")
     assert error.value.user_id == "z"
-    assert trip.participant_ids == ["a"]
+    assert trip.participant_ids == ["owner-1", "a"]
 
 
 def test_participant_errors_share_a_base_exception() -> None:
@@ -165,20 +166,21 @@ def test_participant_ids_returns_a_copy() -> None:
     trip: Trip = make_trip([])
     trip.add_participant("a")
     trip.participant_ids.append("x")
-    assert trip.participant_ids == ["a"]
+    assert trip.participant_ids == ["owner-1", "a"]
 
 
 def test_constructor_copies_the_list_it_receives() -> None:
     ids: list[str] = ["a", "b"]
-    trip: Trip = Trip("Lima", START, END, [], ids)
+    trip: Trip = Trip("owner-1", "Lima", START, END, [], ids)
     ids.append("c")
-    assert trip.participant_ids == ["a", "b"]
+    assert trip.participant_ids == ["owner-1", "a", "b"]
+    assert ids == ["a", "b", "c"]  # the owner was added to the trip's copy, not to the caller's list
 
 
 # --- dictionary conversion ------------------------------------------------
 
 def test_round_trip_keeps_every_field(walk: GuideTour, pub_night: Pubcrawl) -> None:
-    trip: Trip = Trip("La Valleta", START, END, [walk, pub_night], trip_id="malta-2027")
+    trip: Trip = Trip("owner-1", "La Valleta", START, END, [walk, pub_night], trip_id="malta-2027")
     trip.add_participant("a")
     trip.add_participant("b")
 
@@ -188,7 +190,8 @@ def test_round_trip_keeps_every_field(walk: GuideTour, pub_night: Pubcrawl) -> N
     assert loaded.destination == "La Valleta"
     assert loaded.start_date == START
     assert loaded.end_date == END
-    assert loaded.participant_ids == ["a", "b"]
+    assert loaded.owner_id == "owner-1"
+    assert loaded.participant_ids == ["owner-1", "a", "b"]
     assert loaded.to_dict() == trip.to_dict()
 
 
@@ -226,7 +229,7 @@ def test_validation_still_works_after_loading() -> None:
 
 def test_a_file_with_a_numeric_id_number_becomes_a_text_id() -> None:
     data: dict = {
-        "id_number": 2334, "destination": "La Valleta",
+        "id_number": 2334, "owner_id": "ana", "destination": "La Valleta",
         "start_date": "2027-03-12", "end_date": "2027-03-16", "activities": [],
     }
     assert Trip.from_dict(data).trip_id == "2334"
@@ -234,17 +237,18 @@ def test_a_file_with_a_numeric_id_number_becomes_a_text_id() -> None:
 
 def test_files_without_participant_ids_or_status_still_load() -> None:
     data: dict = {
-        "trip_id": "t", "destination": "La Valleta",
+        "trip_id": "t", "owner_id": "ana", "destination": "La Valleta",
         "start_date": "2027-03-12", "end_date": "2027-03-16", "activities": [],
     }
     loaded: Trip = Trip.from_dict(data)
-    assert loaded.participant_ids == []
+    assert loaded.participant_ids == ["ana"]
     assert loaded.status.value == "draft"
+    assert loaded.amount_paid is None
 
 
 def test_activities_saved_without_a_city_take_the_destination_of_the_trip() -> None:
     data: dict = {
-        "id_number": 1, "destination": "La Valleta",
+        "id_number": 1, "owner_id": "ana", "destination": "La Valleta",
         "start_date": "2027-03-12", "end_date": "2027-03-16",
         "activities": [
             {"type": "GuideTour", "name": "Historic Walk", "location": "Central Square",
@@ -270,7 +274,7 @@ def test_a_file_without_any_id_is_rejected() -> None:
 def test_a_file_saved_before_trips_had_dates_is_rejected_with_a_clear_error() -> None:
     # Dates are mandatory now, and nothing sensible can be invented for old files.
     with pytest.raises(InvalidTripFileError) as error:
-        Trip.from_dict({"id_number": 2334, "destination": "La Valleta", "activities": []})
+        Trip.from_dict({"id_number": 2334, "owner_id": "ana", "destination": "La Valleta", "activities": []})
     assert error.value.field == "start_date"
 
 

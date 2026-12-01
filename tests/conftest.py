@@ -23,4 +23,4 @@ def pub_night() -> Pubcrawl:
 @pytest.fixture
 def empty_trip() -> Trip:
     """A draft trip from 12 to 16 March 2027, with no activities and no participants."""
-    return Trip("La Valleta", date(2027, 3, 12), date(2027, 3, 16), [], trip_id="trip-1")
+    return Trip("owner-1", "La Valleta", date(2027, 3, 12), date(2027, 3, 16), [], trip_id="trip-1")
