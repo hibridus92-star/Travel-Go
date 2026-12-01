@@ -230,3 +230,37 @@ class InvalidCatalogFileError(CatalogError):
     def __init__(self, reason: str) -> None:
         self.reason: str = reason
         super().__init__(f"Invalid catalogue file: {reason}.")
+
+
+class OwnerRemovalError(ParticipantError):
+    """Raised when the owner of a trip is removed from its participants."""
+
+    def __init__(self, user_id: str) -> None:
+        self.user_id: str = user_id
+        super().__init__(f"User {user_id!r} owns the trip and cannot be removed from it.")
+
+
+class NotTripOwnerError(TripError):
+    """Raised when someone who does not own a trip tries to purchase it."""
+
+    def __init__(self, trip_id: str, user_id: str) -> None:
+        self.trip_id: str = trip_id
+        self.user_id: str = user_id
+        super().__init__(f"User {user_id!r} is not the owner of trip {trip_id!r} and cannot purchase it.")
+
+
+class EmptyTripError(TripError):
+    """Raised when a trip without activities is purchased."""
+
+    def __init__(self, trip_id: str) -> None:
+        self.trip_id: str = trip_id
+        super().__init__(f"Trip {trip_id!r} has no activities and cannot be purchased.")
+
+
+class InvalidUserFileError(UserStorageError):
+    """Raised when a saved user has a field that cannot be read."""
+
+    def __init__(self, field: str, reason: str) -> None:
+        self.field: str = field
+        self.reason: str = reason
+        super().__init__(f"Invalid user file, field '{field}': {reason}.")
