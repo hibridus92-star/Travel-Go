@@ -6,6 +6,8 @@ import config
 from exceptions.errors import NotTripOwnerError
 from models.trip import Trip
 from models.user import User
+from repositories.trip_repository import TripRepository
+from repositories.user_repository import UserRepository
 
 
 @dataclass(frozen=True)
@@ -38,3 +40,16 @@ def purchase_trip(trip: Trip, buyer: User) -> PurchaseReceipt:
         buyer.earn_points(points)
 
     return PurchaseReceipt(trip.trip_id, amount, points)
+
+
+def purchase_and_save(trip: Trip, buyer: User, trips: TripRepository, users: UserRepository) -> PurchaseReceipt:
+    """Purchase a trip and save the result: the trip first and then the buyer.
+
+    The order is deliberate. If something failed between the two saves, the worst outcome is a
+    purchased trip whose owner did not receive the points yet. The other way round, the trip
+    would stay a draft that could be purchased a second time after the points were granted.
+    """
+    receipt: PurchaseReceipt = purchase_trip(trip, buyer)
+    trips.save(trip)
+    users.save(buyer)
+    return receipt

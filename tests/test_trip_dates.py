@@ -142,3 +142,30 @@ def test_trip_errors_share_a_base_exception(empty_trip: Trip, walk: GuideTour) -
         empty_trip.add_activity(make_activity(datetime(2030, 1, 1, 10, 0)))
     with pytest.raises(TripError):
         empty_trip.remove_activity(walk)
+
+
+# --- the public rule behind it all ----------------------------------------
+
+@pytest.mark.parametrize(
+    ("starts_at", "fits"),
+    [
+        (datetime(2027, 3, 11, 23, 59, 59), False),
+        (datetime(2027, 3, 12, 0, 0), True),
+        (datetime(2027, 3, 14, 12, 0), True),
+        (datetime(2027, 3, 16, 23, 59, 59), True),
+        (datetime(2027, 3, 17, 0, 0), False),
+    ],
+)
+def test_fits_dates_answers_without_changing_the_trip(empty_trip: Trip, starts_at: datetime, fits: bool) -> None:
+    assert empty_trip.fits_dates(make_activity(starts_at)) is fits
+    assert empty_trip.activities == []
+
+
+def test_fits_dates_agrees_with_add_activity(empty_trip: Trip) -> None:
+    inside: GuideTour = make_activity(datetime(2027, 3, 13, 10, 0))
+    outside: GuideTour = make_activity(datetime(2027, 4, 1, 10, 0))
+    assert empty_trip.fits_dates(inside)
+    empty_trip.add_activity(inside)
+    assert not empty_trip.fits_dates(outside)
+    with pytest.raises(ActivityOutsideTripDatesError):
+        empty_trip.add_activity(outside)
