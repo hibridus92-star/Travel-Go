@@ -53,6 +53,7 @@ Requirement IDs are grouped by area (`TRP-03`, `VCH-02`...), so adding a require
 | TRP-07 | Each trip is saved in `data/trips/<trip_id>.json` and can be loaded by its ID. Loading a missing trip is an error. Files from earlier versions still load when a sensible value exists: a numeric `id_number` becomes the ID and an activity without a city takes the destination of its trip. | Done |
 | TRP-08 | Showing a trip lists the names of its participants, not their IDs. A participant without a saved user is shown by ID instead of failing. | Done |
 | TRP-09 | A trip can describe itself, calculate its cost and count its alcoholic activities. | Done |
+| TRP-10 | A trip cannot start in the past. | Done |
 
 ### 3.3 Users (USR)
 
@@ -63,7 +64,7 @@ Requirement IDs are grouped by area (`TRP-03`, `VCH-02`...), so adding a require
 | USR-03 | The age is calculated from the birth date. | Done |
 | USR-04 | Languages are ISO 639-1 codes (`en`, `es`) and are validated. | Planned |
 | USR-05 | Each user is saved in its own file, `data/users/<user_id>.json`. The ID is validated before it is used as a file name. | Done |
-| USR-06 | In the first version there are no passwords: a profile is created or an existing one is selected. | Planned |
+| USR-06 | In the first version there are no passwords: a profile is created or an existing one is selected. Choosing a profile is the login, and it is when the birthday points are granted. | Done |
 | USR-07 | A user keeps two counters: trips purchased and total amount paid. They change only when a trip is purchased. | Done |
 
 ### 3.4 Purchase (PUR)
@@ -134,10 +135,11 @@ Requirement IDs are grouped by area (`TRP-03`, `VCH-02`...), so adding a require
 
 | ID | Requirement | Status |
 |---|---|---|
-| UI-01 | A console interface lets the user create or select a profile, build a trip from the catalogue, buy it and, as each feature arrives, use vouchers, hosting and tips. | Planned |
-| UI-02 | The profile screen works as the loyalty dashboard: points, trips purchased, total paid and progress towards becoming a host. | Planned |
-| UI-03 | The business logic lives in a `services/` package and the console only reads and prints in a `cli/` package, so the console can be replaced by a desktop application. | Planned |
+| UI-01 | A console interface lets the user create or select a profile, build a trip from the catalogue, buy it and, as each feature arrives, use vouchers, hosting and tips. Any participant can edit a draft trip, but only the owner can purchase it. | Partly done (profiles, trips and purchases; vouchers, hosting and tips come later) |
+| UI-02 | The profile screen works as the loyalty dashboard: points, trips purchased, total paid and progress towards becoming a host. | Done |
+| UI-03 | The business logic lives in a `services/` package and the console only reads and prints in a `cli/` package, so the console can be replaced by a desktop application. The participants of a trip are chosen from the list of saved profiles. | Done |
 | UI-04 | A graphical interface is to be evaluated. | Planned |
+| UI-05 | The console shows only ASCII characters, so it looks the same in every terminal, and amounts are written in EUR. | Done |
 
 ## 4. Configurable values
 
@@ -176,15 +178,19 @@ Every number below lives in one configuration module, so changing a rule never m
 | NFR-09 | Logic that depends on the date (birthdays, voucher expiry, new users, finished activities) receives the current date as a parameter, so it can be tested. |
 | NFR-10 | Every feature comes with automated tests. |
 | NFR-11 | Text files are read and written as UTF-8, so accents are the same on every system. |
+| NFR-12 | Only the console reads the keyboard and writes to the screen. Models, services and repositories never use `print` or `input`, and an automated test checks it together with the order of the layers. |
 
 ## 6. Known limitations
 
 - The payment is simulated, and there are no passwords, cancellations or refunds.
 - Participants must be registered users, so children or older people without an account cannot be added as participants.
-- A purchase changes a `Trip` and a `User` in memory, and saving both files is up to the caller. A crash between the two saves could leave them out of step.
+- `purchase_and_save` saves the trip first and then the buyer. A crash between the two saves could leave a purchased trip whose owner has not received the points yet.
+- Profiles and trips cannot be deleted from the console.
+- Trips can only be planned for the cities of the catalogue and inside the dates of its activities, because the catalogue is a small sample.
+- The console is in English and has no passwords, so choosing a profile is enough to be that user.
 - `User.age` and the default registration date read the clock, while the rest of the date logic (birthdays) receives the date as a parameter.
 - A user without a registration date in an older file counts as registered when the file is loaded, so there are no points for the past.
-- Users are saved by `User.save` and `User.load`, while trips use a `TripRepository`. A matching user repository will come with the services layer.
+- `UserRepository` wraps `User.save` and `User.load`. Moving the file code from `User` into the repository is still pending.
 - City names are compared without capitals but with accents, so `Malaga` and `Málaga` are different cities.
 - The catalogue is a sample file with fixed dates in 2027, and its activities are shared objects, so a trip can change them (see the price rule of the purchase step).
 - Trip files saved before trips had dates cannot be loaded: they are rejected with an error that names the missing field.
@@ -218,3 +224,9 @@ Every number below lives in one configuration module, so changing a rule never m
 | D22 | If several birthdays pass without a login, only the latest one gives points. | It is the simplest rule and it is consistent with points that are lost when they are not used. |
 | D23 | A trip without activities cannot be purchased. | There would be nothing to pay for and it would count as a purchase. |
 | D24 | A trip records the amount paid at the moment of the purchase. | The price of a shared activity can change later, but what was paid cannot. |
+| D25 | The console is in English and shows only ASCII characters. | It matches the repository and it looks the same in every Windows terminal. |
+| D26 | Participants are chosen by number from the saved profiles. Any participant can edit a draft, but only the owner purchases. | Nobody has to type or copy an ID, and the rights follow the rules of the owner and the participants. |
+| D27 | Logging in is choosing a profile, and that is when birthday points are granted. | There are no passwords in the first version. |
+| D28 | A purchase saves the trip first and then the buyer. | A failure between the two saves must not allow the same trip to be purchased twice. |
+| D29 | The rules live in `services/` and `models/`, and the console only asks and shows. | The console can be replaced, and an automated test keeps the layers apart. |
+| D30 | The console offers only the cities of the catalogue as destinations, and a trip cannot start in the past. | A trip without activities to choose from would be useless. |
