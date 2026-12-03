@@ -264,3 +264,12 @@ class InvalidUserFileError(UserStorageError):
         self.field: str = field
         self.reason: str = reason
         super().__init__(f"Invalid user file, field '{field}': {reason}.")
+
+
+class InvalidInputError(Exception):
+    """Raised when a value typed by the user cannot be used (an empty name, a bad date...)."""
+
+    def __init__(self, field: str, reason: str) -> None:
+        self.field: str = field
+        self.reason: str = reason
+        super().__init__(f"{field}: {reason}.")

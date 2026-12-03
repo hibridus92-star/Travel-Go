@@ -10,7 +10,9 @@ from exceptions.errors import EmptyTripError, NotTripOwnerError, TripLockedError
 from models.activity import GuideTour, Pubcrawl
 from models.trip import Trip, TripStatus
 from models.user import User
-from services.purchase_service import PurchaseReceipt, purchase_trip
+from repositories.trip_repository import TripRepository
+from repositories.user_repository import UserRepository
+from services.purchase_service import PurchaseReceipt, purchase_and_save, purchase_trip
 
 
 @pytest.fixture
@@ -148,3 +150,45 @@ def test_a_trip_without_activities_cannot_be_purchased(ana: User) -> None:
 
     assert trip.status is TripStatus.DRAFT
     assert (ana.trips_purchased, ana.total_paid, ana.travel_points) == (0, Decimal("0.00"), 0)
+
+
+# --- purchase_and_save ----------------------------------------------------
+
+def test_the_purchase_is_saved_for_both_the_trip_and_the_buyer(
+    ana: User, walk: GuideTour, pub_night: Pubcrawl, trips_repo: TripRepository, users_repo: UserRepository
+) -> None:
+    trip: Trip = make_trip(activities=[walk, pub_night])
+
+    receipt: PurchaseReceipt = purchase_and_save(trip, ana, trips_repo, users_repo)
+
+    saved_trip: Trip = trips_repo.load("trip-1")
+    saved_user: User = users_repo.load("ana")
+    assert saved_trip.status is TripStatus.PURCHASED
+    assert saved_trip.amount_paid == receipt.amount_paid
+    assert saved_user.trips_purchased == 1
+    assert saved_user.total_paid == Decimal("35.90")
+    assert saved_user.travel_points == config.POINTS_PER_TRIP
+
+
+def test_the_trip_is_saved_before_the_buyer(
+    ana: User, walk: GuideTour, pub_night: Pubcrawl, trips_repo: TripRepository, users_repo: UserRepository
+) -> None:
+    order: list = []
+    trips_repo.save = lambda trip: order.append("trip")  # type: ignore[method-assign]
+    users_repo.save = lambda user: order.append("user")  # type: ignore[method-assign]
+
+    purchase_and_save(make_trip(activities=[walk, pub_night]), ana, trips_repo, users_repo)
+
+    assert order == ["trip", "user"]
+
+
+def test_a_rejected_purchase_saves_nothing(
+    walk: GuideTour, pub_night: Pubcrawl, trips_repo: TripRepository, users_repo: UserRepository
+) -> None:
+    luis: User = User("Luis", "Gil", date(1990, 1, 3), "Madrid", "Spain", ["es"], user_id="luis")
+
+    with pytest.raises(NotTripOwnerError):
+        purchase_and_save(make_trip(activities=[walk, pub_night], others=["luis"]), luis, trips_repo, users_repo)
+
+    assert trips_repo.list_ids() == []
+    assert users_repo.list_ids() == []

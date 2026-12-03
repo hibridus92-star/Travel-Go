@@ -1,0 +1,89 @@
+"""Tests for the rules that turn typed text into values."""
+from datetime import date
+
+import pytest
+
+from exceptions.errors import InvalidInputError
+from services.input_parsing import (
+    check_birth_date,
+    clean_text,
+    parse_birth_date,
+    parse_iso_date,
+    parse_languages,
+    parse_trip_start,
+)
+
+TODAY: date = date(2026, 11, 30)
+
+
+# --- text -----------------------------------------------------------------
+
+def test_clean_text_removes_surrounding_spaces() -> None:
+    assert clean_text("Name", "  Ana ") == "Ana"
+
+
+@pytest.mark.parametrize("empty", ["", "   ", "\t\n"])
+def test_clean_text_rejects_an_empty_text_and_names_the_field(empty: str) -> None:
+    with pytest.raises(InvalidInputError) as error:
+        clean_text("Surname", empty)
+    assert error.value.field == "Surname"
+
+
+# --- dates ----------------------------------------------------------------
+
+def test_a_date_is_read_as_year_month_day() -> None:
+    assert parse_iso_date("Start date", " 2027-03-14 ") == date(2027, 3, 14)
+
+
+@pytest.mark.parametrize("bad", ["", "tomorrow", "14/03/2027", "2027-13-01", "2027-02-30", "20270314x"])
+def test_a_date_that_is_not_valid_is_rejected_and_the_message_says_how_to_write_it(bad: str) -> None:
+    with pytest.raises(InvalidInputError) as error:
+        parse_iso_date("Start date", bad)
+    assert error.value.field == "Start date"
+    assert "YYYY-MM-DD" in error.value.reason
+
+
+def test_a_birth_date_must_be_in_the_past() -> None:
+    assert parse_birth_date("2000-03-10", TODAY) == date(2000, 3, 10)
+    assert parse_birth_date("2026-11-29", TODAY) == date(2026, 11, 29)  # yesterday is fine
+    for text in ("2026-11-30", "2027-01-01"):  # today and the future are not
+        with pytest.raises(InvalidInputError) as error:
+            parse_birth_date(text, TODAY)
+        assert error.value.field == "Birth date"
+
+
+def test_check_birth_date_works_on_a_date_that_is_already_parsed() -> None:
+    assert check_birth_date(date(2000, 1, 1), TODAY) == date(2000, 1, 1)
+    with pytest.raises(InvalidInputError):
+        check_birth_date(TODAY, TODAY)
+
+
+def test_a_trip_can_start_today_but_not_in_the_past() -> None:
+    assert parse_trip_start("2026-11-30", TODAY) == TODAY
+    assert parse_trip_start("2027-03-12", TODAY) == date(2027, 3, 12)
+    with pytest.raises(InvalidInputError) as error:
+        parse_trip_start("2026-11-29", TODAY)
+    assert error.value.field == "Start date"
+
+
+# --- languages ------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("es, en", ["es", "en"]),
+        ("ES,EN", ["es", "en"]),
+        ("  en  ", ["en"]),
+        ("es, , en,", ["es", "en"]),
+        ("es, es, ES", ["es"]),  # no repeats
+    ],
+)
+def test_languages_are_read_as_lower_case_codes_without_repeats(text: str, expected: list) -> None:
+    assert parse_languages(text) == expected
+
+
+@pytest.mark.parametrize("empty", ["", "  ", ",", " , , "])
+def test_at_least_one_language_is_needed(empty: str) -> None:
+    with pytest.raises(InvalidInputError) as error:
+        parse_languages(empty)
+    assert error.value.field == "Languages"

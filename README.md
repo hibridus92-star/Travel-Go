@@ -57,6 +57,7 @@ The current codebase models trips, activities and users:
 - JSON persistence: one file per trip and one per user, loaded by ID, with each activity restored to its correct class
 - A catalogue of activities (`catalog/activities.json`) that can be browsed by city
 - Custom exceptions for invalid data
+- A console application to create profiles, plan trips from the catalogue, add participants, purchase them with a simulated payment and see the loyalty summary
 - Automated tests with `pytest`
 
 ## Roadmap
@@ -69,7 +70,7 @@ The current codebase models trips, activities and users:
 - [x] Trip dates and lifecycle (draft and purchased)
 - [x] Activity catalogue and trip repositories
 - [x] Trip purchase and points
-- [ ] Console interface with loyalty dashboard (first usable version)
+- [x] Console interface with loyalty dashboard (first usable version)
 - [ ] Discounts and vouchers for new users
 - [ ] Host profiles and tips
 - [ ] Activity recommendations
@@ -79,6 +80,16 @@ The current codebase models trips, activities and users:
 
 - [Class diagram](docs/class_diagram.md): current UML diagram of the domain model
 - [Requirements](docs/requirements.md): functional and non-functional requirements, configurable values and decision log
+
+## Running the application
+
+From the project folder:
+
+```
+python travel_and_go.py
+```
+
+Profiles and trips are saved as JSON files in the `data/` folder, which Git ignores.
 
 ## Running the tests
 

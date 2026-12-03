@@ -68,6 +68,7 @@ classDiagram
         +status : TripStatus
         +activities : list~Activity~
         +participant_ids : list~str~
+        +fits_dates(activity: Activity) bool
         +add_activity(activity: Activity)
         +remove_activity(activity: Activity)
         +add_participant(user_id: str)
@@ -91,6 +92,7 @@ classDiagram
     class purchase_service {
         <<module>>
         +purchase_trip(trip: Trip, buyer: User) PurchaseReceipt
+        +purchase_and_save(trip, buyer, trips, users) PurchaseReceipt
     }
  
     class config {
@@ -98,6 +100,66 @@ classDiagram
         +POINTS_PER_TRIP : int
         +MIN_TRIP_PRICE_FOR_POINTS : Decimal
         +POINTS_PER_BIRTHDAY : int
+        +HOST_MIN_TRIPS : int
+        +HOST_MIN_TOTAL_PAID : Decimal
+        +HOST_LANGUAGE : str
+    }
+ 
+    class HostProgress {
+        <<dataclass>>
+        +trips_purchased : int
+        +trips_required : int
+        +total_paid : Decimal
+        +paid_required : Decimal
+        +speaks_english : bool
+        +meets_requirements : bool
+    }
+ 
+    class profile_service {
+        <<module>>
+        +create_profile(users, name, surname, birth_date, city, country, languages, today) User
+        +log_in(users, user, today) int
+        +host_progress(user: User) HostProgress
+    }
+ 
+    class trip_planning_service {
+        <<module>>
+        +catalog_dates(catalog, city) tuple
+        +start_trip(owner, destination, start_date, end_date, trips) Trip
+        +available_activities(trip, catalog) list~Activity~
+        +candidate_participants(trip, profiles) list~User~
+        +find_trips_of(user_id, trips) tuple
+    }
+ 
+    class input_parsing {
+        <<module>>
+        +clean_text(field, value) str
+        +parse_iso_date(field, text) date
+        +parse_birth_date(text, today) date
+        +parse_trip_start(text, today) date
+        +parse_languages(text) list~str~
+    }
+ 
+    class UserRepository {
+        #_directory : str
+        +directory : str
+        +save(user: User)
+        +load(user_id: str) User
+        +list_ids() list~str~
+        +load_all() tuple
+    }
+ 
+    class Console {
+        #_input : function
+        #_output : function
+        +say(text: str)
+        +ask(prompt: str) str
+    }
+ 
+    class App {
+        #_user : User
+        #_today : date
+        +run()
     }
  
     class TripRepository {
@@ -262,6 +324,11 @@ classDiagram
     class InvalidUserIdError {
         +user_id : str
     }
+    class InvalidInputError {
+        +field : str
+        +reason : str
+    }
+    class ConsoleClosedError
     class InvalidUserFileError {
         +field : str
         +reason : str
@@ -273,6 +340,20 @@ classDiagram
     Trip --> TripStatus : status
     ActivityCatalog o-- Activity : activities
     TripRepository ..> Trip : saves and loads
+    UserRepository ..> User : saves and loads
+    profile_service ..> UserRepository : saves profiles
+    profile_service ..> HostProgress : returns
+    profile_service ..> input_parsing : checks values
+    trip_planning_service ..> Trip : starts and searches
+    trip_planning_service ..> ActivityCatalog : reads
+    purchase_service ..> TripRepository : saves the trip
+    purchase_service ..> UserRepository : saves the buyer
+    App ..> Console : asks and shows
+    App ..> profile_service : uses
+    App ..> trip_planning_service : uses
+    App ..> purchase_service : uses
+    App ..> trip_service : uses
+    App ..> input_parsing : reads what is typed
     purchase_service ..> Trip : locks
     purchase_service ..> User : counts the purchase and gives points
     purchase_service ..> PurchaseReceipt : returns
@@ -317,6 +398,8 @@ classDiagram
     ParticipantError --|> Exception
     DuplicateParticipantError --|> ParticipantError
     OwnerRemovalError --|> ParticipantError
+    InvalidInputError --|> Exception
+    ConsoleClosedError --|> Exception
     ParticipantNotFoundError --|> ParticipantError
     UserStorageError --|> Exception
     UserNotFoundError --|> UserStorageError
@@ -343,6 +426,8 @@ classDiagram
 - **Owner:** the user who books a trip is its owner. The owner is always the first participant and cannot be removed. Only the owner can purchase the trip.
 - **Purchase:** `purchase_service.purchase_trip` changes the trip and its owner together. The trip is locked and keeps a record of the amount paid, the user's purchase counters grow and the points are earned. A rejected purchase changes neither of them.
 - **Points:** the numbers of the loyalty system live in `config`. A trip earns points only if its total price reaches a minimum, and a birthday gives points once, after the registration day.
+- **Layers:** `models/` has the rules, `repositories/` the files, `services/` the operations that join several of them and `cli/` only asks and shows. A layer never imports one above it, and an automated test checks it. Only `Console` reads the keyboard and writes to the screen.
+- **Console:** `App` receives its `Console`, its repositories, the catalogue and the day of the session, so the whole application can be tested with typed answers on any day. A person logs in by choosing a profile, and that is when the birthday points are granted.
 - **Guide status:** `guide_profile` is `None` until the user becomes a guide.
 - **Storage:** each user is saved in its own file, `data/users/<user_id>.json`. A user ID is checked before it is used as a file name. A trip file with a missing or unreadable field raises `InvalidTripFileError`, a user file raises `InvalidUserFileError`, and files saved by earlier versions still load when a sensible value exists.
 - **Exceptions:** each family shares a base class, so related errors can be caught together (`ActivityError`, `TripError`, `TripStorageError`, `CatalogError`, `PointsError`, `ParticipantError`, `UserStorageError`).

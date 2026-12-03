@@ -151,9 +151,12 @@ class Trip:
         if self._status is TripStatus.PURCHASED:
             raise TripLockedError(self._trip_id, action)
 
+    def fits_dates(self, activity: Activity) -> bool:
+        """True if the activity starts between the first and the last day of the trip, both included."""
+        return self._start_date <= activity.starts_at.date() <= self._end_date
+
     def _check_inside_dates(self, activity: Activity) -> None:
-        """An activity must start between the first and the last day of the trip, both included."""
-        if not (self._start_date <= activity.starts_at.date() <= self._end_date):
+        if not self.fits_dates(activity):
             raise ActivityOutsideTripDatesError(
                 activity.name, activity.starts_at, self._start_date, self._end_date
             )
