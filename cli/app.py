@@ -1,0 +1,412 @@
+"""The console application: menus and prompts.
+
+This file only asks and shows. Every rule (validation, prices, points, saving) is in services/
+and models/, so a different interface can reuse all of it.
+"""
+from __future__ import annotations
+
+from datetime import date
+from typing import Callable, TypeVar
+
+import config
+from cli.console import Console, ConsoleClosedError
+from exceptions.errors import (
+    ActivityError,
+    CatalogError,
+    InvalidInputError,
+    ParticipantError,
+    PointsError,
+    TripError,
+    TripStorageError,
+    UserStorageError,
+)
+from models.activity import Activity, GuideTour, Pubcrawl
+from models.trip import Trip, TripStatus
+from models.user import USERS_DIR, User
+from repositories.activity_catalog import ActivityCatalog
+from repositories.trip_repository import TripRepository
+from repositories.user_repository import UserRepository
+from services.input_parsing import clean_text, parse_birth_date, parse_iso_date, parse_languages, parse_trip_start
+from services.profile_service import HostProgress, create_profile, host_progress, log_in
+from services.purchase_service import PurchaseReceipt, purchase_and_save
+from services.trip_planning_service import (
+    available_activities,
+    candidate_participants,
+    catalog_dates,
+    find_trips_of,
+    start_trip,
+)
+from services.trip_service import participant_names
+
+# Errors that mean "that did not work, try something else", not "the program is broken"
+EXPECTED_ERRORS = (
+    ActivityError, CatalogError, InvalidInputError, ParticipantError,
+    PointsError, TripError, TripStorageError, UserStorageError,
+)
+
+
+T = TypeVar("T")
+
+
+def _kind(activity: Activity) -> str:
+    if isinstance(activity, GuideTour):
+        return "guided tour"
+    if isinstance(activity, Pubcrawl):
+        return "pub crawl"
+    return "activity"
+
+
+def _money(amount: object) -> str:
+    return f"{amount} EUR"
+
+
+def _people(count: int) -> str:
+    return "1 person" if count == 1 else f"{count} people"
+
+
+def _activity_line(activity: Activity) -> str:
+    return f"{activity.starts_at:%Y-%m-%d %H:%M} | {activity.name} ({_kind(activity)}) | {_money(activity.price)}"
+
+
+class App:
+    def __init__(self, console: Console, users_directory: str, trips: TripRepository,
+                 catalog: ActivityCatalog, today: date) -> None:
+        self._console: Console = console
+        self._users_directory: str = users_directory
+        self._users: UserRepository = UserRepository(users_directory)
+        self._trips: TripRepository = trips
+        self._catalog: ActivityCatalog = catalog
+        self._today: date = today  # given from outside, so the application can be tested on any day
+        self._user: User | None = None
+
+    # --- small helpers ------------------------------------------------------
+
+    def _say(self, text: str = "") -> None:
+        self._console.say(text)
+
+    def _menu(self, title: str, labels: list[str], back_label: str = "Back") -> int | None:
+        """Show a numbered list. Return the position chosen (from 0), or None for the back option."""
+        self._say()
+        self._say(f"--- {title} ---")
+        for number, label in enumerate(labels, start=1):
+            self._say(f"{number}. {label}")
+        self._say(f"0. {back_label}")
+        while True:
+            answer: str = self._console.ask("Choose an option: ")
+            if answer == "0":
+                return None
+            if answer.isdigit() and 1 <= int(answer) <= len(labels):
+                return int(answer) - 1
+            self._say(f"Please type a number from 0 to {len(labels)}.")
+
+    def _ask_valid(self, prompt: str, convert: Callable[[str], T]) -> T:
+        """Ask until the answer is accepted by 'convert', which raises InvalidInputError when it is not."""
+        while True:
+            try:
+                return convert(self._console.ask(prompt))
+            except InvalidInputError as error:
+                self._say(f"Error: {error}")
+
+    def _wait(self) -> None:
+        self._console.ask("Press Enter to continue...")
+
+    def _guarded(self, action: Callable[[], None]) -> None:
+        """Run an action and, if the rules reject it, explain why instead of stopping the program."""
+        try:
+            action()
+        except EXPECTED_ERRORS as error:
+            self._say(f"Error: {error}")
+
+    def _current_user(self) -> User:
+        assert self._user is not None  # the menus below are only reachable after choosing a profile
+        return self._user
+
+    # --- start ---------------------------------------------------------------
+
+    def run(self) -> None:
+        try:
+            self._start_screen()
+        except ConsoleClosedError:
+            self._say()
+            self._say("There is no more input. Goodbye.")
+
+    def _start_screen(self) -> None:
+        self._say("=== Travel&Go ===")
+        while True:
+            choice: int | None = self._menu("Welcome", ["Create a profile", "Choose a profile"], "Exit")
+            if choice is None:
+                self._say("Goodbye.")
+                return
+            user: User | None = self._create_profile() if choice == 0 else self._choose_profile()
+            if user is None:
+                continue
+            self._user = user
+            if self._main_menu():
+                self._say("Goodbye.")
+                return
+
+    def _create_profile(self) -> User | None:
+        self._say()
+        self._say("--- Create a profile ---")
+        name: str = self._ask_valid("Name: ", lambda text: clean_text("Name", text))
+        surname: str = self._ask_valid("Surname: ", lambda text: clean_text("Surname", text))
+        birth_date: date = self._ask_valid("Birth date (YYYY-MM-DD): ", lambda text: parse_birth_date(text, self._today))
+        city: str = self._ask_valid("City: ", lambda text: clean_text("City", text))
+        country: str = self._ask_valid("Country: ", lambda text: clean_text("Country", text))
+        languages: list[str] = self._ask_valid(
+            "Languages, separated by commas (for example es, en): ", parse_languages
+        )
+
+        profile: User | None = None
+
+        def create() -> None:
+            nonlocal profile
+            profile = create_profile(self._users, name, surname, birth_date, city, country, languages, self._today)
+
+        self._guarded(create)
+        if profile is not None:
+            self._say(f"Profile created. Welcome, {profile.name}!")
+        return profile
+
+    def _choose_profile(self) -> User | None:
+        profiles, unreadable = self._users.load_all()
+        if unreadable:
+            self._say(f"Warning: {len(unreadable)} saved profile file(s) could not be read and are not listed.")
+        if not profiles:
+            self._say("There are no saved profiles yet. Create one first.")
+            return None
+        choice: int | None = self._menu(
+            "Choose a profile", [f"{p.name} {p.surname} ({p.city})" for p in profiles]
+        )
+        if choice is None:
+            return None
+        user: User = profiles[choice]
+        points: int = log_in(self._users, user, self._today)
+        self._say(f"Welcome back, {user.name}!")
+        if points > 0:
+            self._say(f"Happy birthday! You earned {points} travel points.")
+        return user
+
+    # --- main menu -------------------------------------------------------------
+
+    def _main_menu(self) -> bool:
+        """Return True if the person wants to leave the program, False to go back to the profiles."""
+        user: User = self._current_user()
+        while True:
+            choice: int | None = self._menu(
+                f"Main menu ({user.name})",
+                ["My profile", "Browse the catalogue", "Plan a new trip", "My trips", "Switch profile"],
+                "Exit",
+            )
+            if choice is None:
+                return True
+            if choice == 4:
+                return False
+            actions: list[Callable[[], None]] = [
+                self._show_profile, self._browse_catalogue, self._plan_trip, self._my_trips,
+            ]
+            self._guarded(actions[choice])
+
+    def _show_profile(self) -> None:
+        user: User = self._current_user()
+        progress: HostProgress = host_progress(user)
+        self._say()
+        self._say("--- My profile ---")
+        self._say(f"Name: {user.name} {user.surname}")
+        self._say(f"City: {user.city}, {user.country}")
+        self._say(f"Languages: {', '.join(user.languages)}")
+        self._say(f"Registered on: {user.registered_on}")
+        self._say(f"Travel points: {user.travel_points}")
+        self._say(f"Trips purchased: {user.trips_purchased}")
+        self._say(f"Total paid: {_money(user.total_paid)}")
+        self._say(
+            f"Host requirements: {progress.trips_purchased} of {progress.trips_required} trips, "
+            f"{progress.total_paid} of {_money(progress.paid_required)} paid, "
+            f"English: {'yes' if progress.speaks_english else 'no'}"
+        )
+        if progress.meets_requirements:
+            self._say("You meet the requirements to become a host (hosting arrives in a later version).")
+        self._wait()
+
+    def _browse_catalogue(self) -> None:
+        cities: list[str] = self._catalog.cities()
+        choice: int | None = self._menu("Catalogue: choose a city", cities)
+        if choice is None:
+            return
+        city: str = cities[choice]
+        self._say()
+        self._say(f"--- Activities in {city} ---")
+        for activity in sorted(self._catalog.by_city(city), key=lambda a: a.starts_at):
+            self._say(_activity_line(activity))
+        self._wait()
+
+    # --- trips ---------------------------------------------------------------------
+
+    def _plan_trip(self) -> None:
+        cities: list[str] = self._catalog.cities()
+        choice: int | None = self._menu("Plan a trip: choose the destination", cities)
+        if choice is None:
+            return
+        destination: str = cities[choice]
+        dates: tuple[date, date] | None = catalog_dates(self._catalog, destination)
+        if dates is not None:
+            self._say(f"There are activities in {destination} from {dates[0]} to {dates[1]}.")
+
+        trip: Trip | None = None
+        while trip is None:
+            start_text: str = self._console.ask("Start date (YYYY-MM-DD, empty to cancel): ")
+            if not start_text:
+                return
+            end_text: str = self._console.ask("End date (YYYY-MM-DD): ")
+            try:
+                start: date = parse_trip_start(start_text, self._today)
+                end: date = parse_iso_date("End date", end_text)
+                trip = start_trip(self._current_user(), destination, start, end, self._trips)
+            except EXPECTED_ERRORS as error:
+                self._say(f"Error: {error}")
+        self._say(f"Draft trip to {destination} created and saved.")
+        self._trip_screen(trip)
+
+    def _my_trips(self) -> None:
+        user: User = self._current_user()
+        while True:
+            trips, unreadable = find_trips_of(user.user_id, self._trips)
+            if unreadable:
+                self._say(f"Warning: {len(unreadable)} saved trip file(s) could not be read and are not listed.")
+            if not trips:
+                self._say("You have no trips yet. Plan one from the main menu.")
+                return
+            labels: list[str] = [
+                f"{t.destination} | {t.start_date} to {t.end_date} | {t.status.value}"
+                f"{' | owner' if t.owner_id == user.user_id else ''}"
+                for t in trips
+            ]
+            choice: int | None = self._menu("My trips", labels)
+            if choice is None:
+                return
+            self._trip_screen(trips[choice])
+
+    def _show_trip(self, trip: Trip) -> None:
+        names: list[str] = participant_names(trip, self._users_directory)
+        self._say()
+        self._say(f"--- Trip to {trip.destination} ({trip.status.value}) ---")
+        self._say(f"Dates: {trip.start_date} to {trip.end_date}")
+        self._say(f"Owner: {names[0]}")
+        self._say(f"Participants: {', '.join(names)}")
+        if trip.activities:
+            self._say("Activities:")
+            for number, activity in enumerate(trip.activities, start=1):
+                self._say(f"  {number}. {_activity_line(activity)}")
+        else:
+            self._say("Activities: none yet")
+        self._say(
+            f"Price per person: {_money(trip.price_per_person())} | "
+            f"Total for {_people(len(trip.participant_ids))}: {_money(trip.total_price())}"
+        )
+        if trip.amount_paid is not None:
+            self._say(f"Amount paid: {_money(trip.amount_paid)}")
+
+    def _trip_screen(self, trip: Trip) -> None:
+        user: User = self._current_user()
+        while True:
+            self._show_trip(trip)
+            if trip.status is TripStatus.PURCHASED:
+                self._say("This trip is purchased and cannot be changed.")
+                self._wait()
+                return
+            labels: list[str] = ["Add an activity", "Remove an activity", "Add a participant", "Remove a participant"]
+            if trip.owner_id == user.user_id:
+                labels.append("Purchase this trip")
+            choice: int | None = self._menu("What do you want to do?", labels)
+            if choice is None:
+                return
+            handlers: list[Callable[[Trip], None]] = [
+                self._add_activity, self._remove_activity, self._add_participant,
+                self._remove_participant, self._purchase,
+            ]
+            self._guarded(lambda: handlers[choice](trip))
+
+    def _add_activity(self, trip: Trip) -> None:
+        options: list[Activity] = available_activities(trip, self._catalog)
+        if not options:
+            self._say("There are no more catalogue activities in this city for these dates.")
+            return
+        choice: int | None = self._menu("Add an activity", [_activity_line(a) for a in options])
+        if choice is None:
+            return
+        trip.add_activity(options[choice])
+        self._trips.save(trip)
+        self._say(f"Added: {options[choice].name}.")
+
+    def _remove_activity(self, trip: Trip) -> None:
+        activities: list[Activity] = trip.activities
+        if not activities:
+            self._say("The trip has no activities to remove.")
+            return
+        choice: int | None = self._menu("Remove an activity", [_activity_line(a) for a in activities])
+        if choice is None:
+            return
+        trip.remove_activity(activities[choice])
+        self._trips.save(trip)
+        self._say(f"Removed: {activities[choice].name}.")
+
+    def _add_participant(self, trip: Trip) -> None:
+        profiles, _ = self._users.load_all()
+        candidates: list[User] = candidate_participants(trip, profiles)
+        if not candidates:
+            self._say("There are no other saved profiles to add. Create more profiles first.")
+            return
+        choice: int | None = self._menu(
+            "Add a participant", [f"{p.name} {p.surname} ({p.city})" for p in candidates]
+        )
+        if choice is None:
+            return
+        trip.add_participant(candidates[choice].user_id)
+        self._trips.save(trip)
+        self._say(f"Added: {candidates[choice].name} {candidates[choice].surname}.")
+
+    def _remove_participant(self, trip: Trip) -> None:
+        removable: list[str] = [user_id for user_id in trip.participant_ids if user_id != trip.owner_id]
+        if not removable:
+            self._say("Only the owner is on this trip, and the owner cannot be removed.")
+            return
+        names: list[str] = participant_names(trip, self._users_directory)
+        labels: dict[str, str] = dict(zip(trip.participant_ids, names))
+        choice: int | None = self._menu("Remove a participant", [labels[user_id] for user_id in removable])
+        if choice is None:
+            return
+        trip.remove_participant(removable[choice])
+        self._trips.save(trip)
+        self._say(f"Removed: {labels[removable[choice]]}.")
+
+    def _purchase(self, trip: Trip) -> None:
+        user: User = self._current_user()
+        if not trip.activities:
+            self._say("Add at least one activity before purchasing the trip.")
+            return
+        total: str = _money(trip.total_price())
+        answer: str = self._console.ask(f"Confirm the payment (simulated) of {total}? (yes/no): ")
+        if answer.lower() not in ("y", "yes"):
+            self._say("Purchase cancelled.")
+            return
+        receipt: PurchaseReceipt = purchase_and_save(trip, user, self._trips, self._users)
+        self._say(f"Trip purchased. Paid: {_money(receipt.amount_paid)}. Travel points earned: {receipt.points_earned}.")
+        if receipt.points_earned == 0:
+            self._say(f"(Trips under {_money(config.MIN_TRIP_PRICE_FOR_POINTS)} do not earn points.)")
+
+
+def main() -> None:
+    """Start the application with the real keyboard, screen and data folders."""
+    console: Console = Console()
+    try:
+        catalog: ActivityCatalog = ActivityCatalog.load()
+    except FileNotFoundError:
+        console.say("The activity catalogue was not found. Run the application from the project folder.")
+        return
+    app: App = App(console, USERS_DIR, TripRepository(), catalog, date.today())
+    try:
+        app.run()
+    except KeyboardInterrupt:
+        console.say("\nGoodbye.")
+    except OSError as error:
+        console.say(f"\nThe data files could not be read or written: {error}")
