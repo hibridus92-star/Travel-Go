@@ -90,11 +90,17 @@ class User:
 
     @property
     def age(self) -> int:
-        """Calculate the age, subtracting one year if the birthday has not occurred yet."""
-        today: date = date.today()
-        age: int = today.year - self.birth_date.year
+        """Return the age today (read-only)."""
+        return self.age_on(date.today())
 
-        if (today.month, today.day) < (self.birth_date.month, self.birth_date.day):
+    def age_on(self, day: date) -> int:
+        """Calculate the age on a given day, subtracting one year if the birthday has not occurred yet.
+
+        Someone born on 29 February turns a year older on 1 March in the years without a 29 February.
+        """
+        age: int = day.year - self.birth_date.year
+
+        if (day.month, day.day) < (self.birth_date.month, self.birth_date.day):
             age -= 1
 
         return age

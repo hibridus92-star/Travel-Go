@@ -26,3 +26,6 @@ PASSWORD_SCRYPT_P: int = 1
 
 # How many times the password can be typed wrongly before going back to the start screen.
 MAX_LOGIN_ATTEMPTS: int = 3
+
+# The age needed to take part in a pub crawl, counted on the day of the activity.
+PUBCRAWL_MIN_AGE: int = 18

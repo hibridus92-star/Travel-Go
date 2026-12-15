@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 
 import config
-from exceptions.errors import EmptyTripError, NotTripOwnerError, TripLockedError
+from exceptions.errors import EmptyTripError, NotTripOwnerError, TripLockedError, UnderageParticipantError
 from models.activity import GuideTour, Pubcrawl
 from models.trip import Trip, TripStatus
 from models.user import User
@@ -192,3 +192,28 @@ def test_a_rejected_purchase_saves_nothing(
 
     assert trips_repo.list_ids() == []
     assert users_repo.list_ids() == []
+
+
+# --- the age check before saving ------------------------------------------
+
+def test_a_minor_on_a_trip_with_a_pub_crawl_stops_the_purchase_and_nothing_is_saved(
+    ana: User, walk: GuideTour, pub_night: Pubcrawl, trips_repo: TripRepository, users_repo: UserRepository
+) -> None:
+    kid: User = User("Pablo", "Kid", date(2012, 6, 1), "Madrid", "Spain", ["es"], user_id="kid")
+    users_repo.save(kid)
+    trip: Trip = make_trip(activities=[walk, pub_night], others=["kid"])  # the trip could have been saved by an older version
+
+    with pytest.raises(UnderageParticipantError):
+        purchase_and_save(trip, ana, trips_repo, users_repo)
+
+    assert trip.status is TripStatus.DRAFT
+    assert (ana.trips_purchased, ana.travel_points, ana.total_paid) == (0, 0, Decimal("0.00"))
+    assert trips_repo.list_ids() == []
+    assert users_repo.list_ids() == ["kid"]  # only the profile that was already there
+
+
+def test_the_owner_is_checked_before_the_ages(walk: GuideTour, pub_night: Pubcrawl, trips_repo: TripRepository,
+                                              users_repo: UserRepository) -> None:
+    kid: User = User("Pablo", "Kid", date(2012, 6, 1), "Madrid", "Spain", ["es"], user_id="kid")
+    with pytest.raises(NotTripOwnerError):
+        purchase_and_save(make_trip(activities=[walk, pub_night], others=["kid"]), kid, trips_repo, users_repo)

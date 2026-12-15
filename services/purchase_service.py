@@ -8,6 +8,7 @@ from models.trip import Trip
 from models.user import User
 from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
+from services.age_check_service import check_trip_ages
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,11 @@ class PurchaseReceipt:
     points_earned: int
 
 
+def _check_owner(trip: Trip, buyer: User) -> None:
+    if buyer.user_id != trip.owner_id:
+        raise NotTripOwnerError(trip.trip_id, buyer.user_id)
+
+
 def purchase_trip(trip: Trip, buyer: User) -> PurchaseReceipt:
     """Purchase a draft trip on behalf of its owner, with a simulated payment.
 
@@ -26,8 +32,7 @@ def purchase_trip(trip: Trip, buyer: User) -> PurchaseReceipt:
     are earned (only if the price reaches config.MIN_TRIP_PRICE_FOR_POINTS). If anything is
     rejected, neither the trip nor the user has changed. Saving them is up to the caller.
     """
-    if buyer.user_id != trip.owner_id:
-        raise NotTripOwnerError(trip.trip_id, buyer.user_id)
+    _check_owner(trip, buyer)
 
     amount: Decimal = trip.total_price()
     # This is the step that can be rejected (already purchased, no activities). It comes before
@@ -49,6 +54,8 @@ def purchase_and_save(trip: Trip, buyer: User, trips: TripRepository, users: Use
     purchased trip whose owner did not receive the points yet. The other way round, the trip
     would stay a draft that could be purchased a second time after the points were granted.
     """
+    _check_owner(trip, buyer)
+    check_trip_ages(trip, users, known=[buyer])  # the buyer is in memory and may not be saved yet
     receipt: PurchaseReceipt = purchase_trip(trip, buyer)
     trips.save(trip)
     users.save(buyer)

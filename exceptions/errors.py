@@ -301,3 +301,16 @@ class PasswordAlreadySetError(AuthenticationError):
     def __init__(self, user_id: str) -> None:
         self.user_id: str = user_id
         super().__init__(f"User {user_id!r} already has a password.")
+
+
+class UnderageParticipantError(TripError):
+    """Raised when someone who is too young would take part in an activity with an age limit."""
+
+    def __init__(self, user_name: str, age: int, min_age: int, activity_name: str) -> None:
+        self.user_name: str = user_name
+        self.age: int = age
+        self.min_age: int = min_age
+        self.activity_name: str = activity_name
+        super().__init__(
+            f"{user_name} will be {age} on the day of '{activity_name}', and it is only for people aged {min_age} or over."
+        )

@@ -274,7 +274,7 @@ def test_the_catalogue_lists_the_cities_and_their_activities(run_app: RunApp, ad
     assert "1. La Valleta" in session.transcript
     assert "2. Lisbon" in session.transcript
     assert "3. Rome" in session.transcript
-    assert "2027-03-13 19:30 | Sunset Bar Hop (pub crawl) | 22.00 EUR" in session.transcript
+    assert "2027-03-13 19:30 | Sunset Bar Hop (pub crawl, 18+) | 22.00 EUR" in session.transcript
     assert "2027-03-14 10:00 | Historic Walk (guided tour) | 10.00 EUR" in session.transcript
     assert session.unused_answers == []
 
@@ -366,7 +366,7 @@ def test_only_activities_that_fit_the_dates_are_offered_and_added_ones_disappear
     session = run_app([*login(1), "3", "1", "2027-03-14", "2027-03-14", "1", "1", "1", "0", "0", "0"])
     # On the 14th there are two activities: after adding one, only the other is offered
     assert "1. 2027-03-14 10:00 | Historic Walk (guided tour) | 10.00 EUR" in session.transcript
-    assert "2. 2027-03-14 21:00 | Drinkers Night (pub crawl) | 25.90 EUR" in session.transcript
+    assert "2. 2027-03-14 21:00 | Drinkers Night (pub crawl, 18+) | 25.90 EUR" in session.transcript
     assert "Sunset Bar Hop" not in session.transcript
     assert session.unused_answers == []
 
@@ -699,3 +699,59 @@ def test_the_input_can_end_while_asking_for_a_password(run_app: RunApp, add_prof
     add_profile("Ana")
     session = run_app(["2", "1"])
     assert "There is no more input. Goodbye." in session.transcript
+
+
+# --- pub crawls are for adults ----------------------------------------------
+
+def test_the_pub_crawls_are_marked_as_for_adults_in_every_list(run_app: RunApp, add_profile: AddProfile) -> None:
+    add_profile("Ana")
+    session = run_app([*login(1), "2", "1", "", "0"])
+    assert "Sunset Bar Hop (pub crawl, 18+)" in session.transcript
+    assert "(guided tour)" in session.transcript  # the tours have no limit
+
+
+def test_a_pub_crawl_cannot_be_added_when_a_participant_is_a_minor(
+    run_app: RunApp, add_profile: AddProfile, trips_repo: TripRepository
+) -> None:
+    add_profile("Ana")
+    add_profile("Pablo", birth_date=date(2012, 6, 1))  # 14 years old
+    # Plan a trip, add Pablo (the only candidate), and try the first activity of the list: the Sunset Bar Hop, a pub crawl
+    session = run_app(plan_trip("3", "1", "1", "1"))
+
+    assert "Error: Pablo Test will be 14 on the day of 'Sunset Bar Hop', and it is only for people aged 18 or over." in session.transcript
+    (trip_id,) = trips_repo.list_ids()
+    assert trips_repo.load(trip_id).activities == []  # the pub crawl was not added
+
+
+def test_a_minor_cannot_be_added_to_a_trip_that_has_a_pub_crawl(
+    run_app: RunApp, add_profile: AddProfile, trips_repo: TripRepository
+) -> None:
+    ana: User = add_profile("Ana")
+    add_profile("Pablo", birth_date=date(2012, 6, 1))
+    session = run_app(plan_trip("1", "1", "3", "1"))  # add the Sunset Bar Hop, then try to add Pablo
+
+    assert "Error: Pablo Test will be 14 on the day of 'Sunset Bar Hop'" in session.transcript
+    (trip_id,) = trips_repo.list_ids()
+    assert trips_repo.load(trip_id).participant_ids == [ana.user_id]
+
+
+def test_a_minor_can_be_added_to_a_trip_with_only_guided_tours(
+    run_app: RunApp, add_profile: AddProfile, trips_repo: TripRepository
+) -> None:
+    ana: User = add_profile("Ana")
+    pablo: User = add_profile("Pablo", birth_date=date(2012, 6, 1))
+    session = run_app(plan_trip("1", "2", "3", "1"))  # add the Historic Walk (second of the list), then Pablo
+    assert "Added: Pablo Test." in session.transcript
+    (trip_id,) = trips_repo.list_ids()
+    assert trips_repo.load(trip_id).participant_ids == [ana.user_id, pablo.user_id]
+
+
+def test_someone_who_turns_18_before_the_activity_can_join_it(
+    run_app: RunApp, add_profile: AddProfile, trips_repo: TripRepository
+) -> None:
+    add_profile("Ana")
+    pablo: User = add_profile("Pablo", birth_date=date(2009, 3, 13))  # 17 today, and 18 on the day of the pub crawl (13 March 2027)
+    session = run_app(plan_trip("3", "1", "1", "1"))  # add Pablo, then the Sunset Bar Hop of 13 March at 19:30
+    assert "Added: Sunset Bar Hop." in session.transcript
+    (trip_id,) = trips_repo.list_ids()
+    assert pablo.user_id in trips_repo.load(trip_id).participant_ids

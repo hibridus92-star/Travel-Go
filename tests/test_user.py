@@ -236,3 +236,33 @@ def test_storage_errors_share_a_base_exception(tmp_path: Path) -> None:
         User.load("nobody", str(tmp_path))
     with pytest.raises(UserStorageError):
         User.load("../x", str(tmp_path))
+
+
+# --- the age on a given day -----------------------------------------------
+
+@pytest.mark.parametrize(
+    ("day", "expected"),
+    [
+        (date(2027, 3, 9), 26),  # the day before the 27th birthday
+        (date(2027, 3, 10), 27),  # the birthday itself
+        (date(2027, 3, 11), 27),
+        (date(2000, 3, 10), 0),  # the day of birth
+        (date(2018, 3, 9), 17),
+        (date(2018, 3, 10), 18),
+    ],
+)
+def test_the_age_on_a_day_changes_on_the_birthday(day: date, expected: int) -> None:
+    user: User = User("Ana", "Lopez", date(2000, 3, 10), "Murcia", "Spain", ["es"])
+    assert user.age_on(day) == expected
+
+
+def test_someone_born_on_29_february_turns_a_year_older_on_1_march_in_the_years_without_one() -> None:
+    user: User = User("Leo", "Gil", date(2000, 2, 29), "Madrid", "Spain", ["es"])
+    assert user.age_on(date(2018, 2, 28)) == 17
+    assert user.age_on(date(2018, 3, 1)) == 18
+    assert user.age_on(date(2020, 2, 29)) == 20  # in a leap year it is the real day
+
+
+def test_the_age_today_is_the_age_on_the_real_day(fixed_today: None) -> None:
+    user: User = User("Ana", "Lopez", date(2000, 6, 15), "Murcia", "Spain", ["es"])
+    assert user.age == user.age_on(FIXED_TODAY) == 26

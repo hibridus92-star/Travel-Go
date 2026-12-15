@@ -27,6 +27,7 @@ from models.user import USERS_DIR, User
 from repositories.activity_catalog import ActivityCatalog
 from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
+from services.age_check_service import add_activity_checked, add_participant_checked
 from services.input_parsing import (
     clean_text,
     parse_birth_date,
@@ -60,7 +61,7 @@ def _kind(activity: Activity) -> str:
     if isinstance(activity, GuideTour):
         return "guided tour"
     if isinstance(activity, Pubcrawl):
-        return "pub crawl"
+        return f"pub crawl, {config.PUBCRAWL_MIN_AGE}+"
     return "activity"
 
 
@@ -371,7 +372,7 @@ class App:
         choice: int | None = self._menu("Add an activity", [_activity_line(a) for a in options])
         if choice is None:
             return
-        trip.add_activity(options[choice])
+        add_activity_checked(trip, options[choice], self._users)
         self._trips.save(trip)
         self._say(f"Added: {options[choice].name}.")
 
@@ -398,7 +399,7 @@ class App:
         )
         if choice is None:
             return
-        trip.add_participant(candidates[choice].user_id)
+        add_participant_checked(trip, candidates[choice])
         self._trips.save(trip)
         self._say(f"Added: {candidates[choice].name} {candidates[choice].surname}.")
 
