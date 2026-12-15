@@ -99,10 +99,14 @@ classDiagram
         <<module>>
         +POINTS_PER_TRIP : int
         +MIN_TRIP_PRICE_FOR_POINTS : Decimal
-        +POINTS_PER_BIRTHDAY : int
         +HOST_MIN_TRIPS : int
         +HOST_MIN_TOTAL_PAID : Decimal
         +HOST_LANGUAGE : str
+        +PASSWORD_MIN_LENGTH : int
+        +PASSWORD_MAX_LENGTH : int
+        +PASSWORD_SCRYPT_N : int
+        +MAX_LOGIN_ATTEMPTS : int
+        +PUBCRAWL_MIN_AGE : int
     }
  
     class HostProgress {
@@ -117,8 +121,9 @@ classDiagram
  
     class profile_service {
         <<module>>
-        +create_profile(users, name, surname, birth_date, city, country, languages, today) User
-        +log_in(users, user, today) int
+        +create_profile(users, name, surname, birth_date, city, country, languages, password, today) User
+        +log_in(user, password)
+        +set_first_password(users, user, password)
         +host_progress(user: User) HostProgress
     }
  
@@ -138,6 +143,7 @@ classDiagram
         +parse_birth_date(text, today) date
         +parse_trip_start(text, today) date
         +parse_languages(text) list~str~
+        +parse_new_password(password, confirmation) str
     }
  
     class UserRepository {
@@ -154,12 +160,35 @@ classDiagram
         #_output : function
         +say(text: str)
         +ask(prompt: str) str
+        +ask_secret(prompt: str) str
     }
  
     class App {
         #_user : User
         #_today : date
         +run()
+    }
+ 
+    class PasswordHash {
+        #_salt : bytes
+        #_digest : bytes
+        #_n : int
+        #_r : int
+        #_p : int
+        +create(password: str)$ PasswordHash
+        +matches(password: str) bool
+        +to_dict() dict
+        +from_dict(data: dict)$ PasswordHash
+    }
+ 
+    class age_check_service {
+        <<module>>
+        +min_age_for(activity) int
+        +check_age_for(activity, user)
+        +load_participants(trip, users, known) list~User~
+        +add_activity_checked(trip, activity, users)
+        +add_participant_checked(trip, user)
+        +check_trip_ages(trip, users, known)
     }
  
     class TripRepository {
@@ -204,18 +233,20 @@ classDiagram
         #_registered_on : date
         #_trips_purchased : int
         #_total_paid : Decimal
-        #_last_birthday_award_year : int
+        #_password : PasswordHash
         +user_id : str
         +age : int
         +travel_points : int
         +registered_on : date
         +trips_purchased : int
         +total_paid : Decimal
-        +last_birthday_award_year : int
+        +has_password : bool
         +earn_points(amount: int)
         +redeem_points(amount: int)
         +record_purchase(amount_paid)
-        +award_birthday_points(today: date) int
+        +set_password(password: str)
+        +check_password(password: str) bool
+        +age_on(day: date) int
         +to_dict() dict
         +from_dict(data: dict)$ User
         +save(directory: str)
@@ -329,6 +360,22 @@ classDiagram
         +reason : str
     }
     class ConsoleClosedError
+    class AuthenticationError
+    class InvalidPasswordError {
+        +reason : str
+    }
+    class WrongPasswordError {
+        +user_id : str
+    }
+    class PasswordAlreadySetError {
+        +user_id : str
+    }
+    class UnderageParticipantError {
+        +user_name : str
+        +age : int
+        +min_age : int
+        +activity_name : str
+    }
     class InvalidUserFileError {
         +field : str
         +reason : str
@@ -358,7 +405,13 @@ classDiagram
     purchase_service ..> User : counts the purchase and gives points
     purchase_service ..> PurchaseReceipt : returns
     purchase_service ..> config : reads the rules
-    User ..> config : reads the birthday points
+    User o-- PasswordHash : password
+    PasswordHash ..> config : reads the cost
+    age_check_service ..> Trip : adds activities and participants
+    age_check_service ..> UserRepository : loads the participants
+    age_check_service ..> config : reads the age limit
+    purchase_service ..> age_check_service : checks the ages
+    App ..> age_check_service : uses
     trip_service ..> Trip : describes
     trip_service ..> User : looks up names
     Activity ..> identifiers : creates and checks IDs
@@ -398,6 +451,11 @@ classDiagram
     ParticipantError --|> Exception
     DuplicateParticipantError --|> ParticipantError
     OwnerRemovalError --|> ParticipantError
+    AuthenticationError --|> Exception
+    InvalidPasswordError --|> AuthenticationError
+    WrongPasswordError --|> AuthenticationError
+    PasswordAlreadySetError --|> AuthenticationError
+    UnderageParticipantError --|> TripError
     InvalidInputError --|> Exception
     ConsoleClosedError --|> Exception
     ParticipantNotFoundError --|> ParticipantError
@@ -425,9 +483,11 @@ classDiagram
 - **Participant names:** a `Trip` only knows IDs, and `trip.py` does not import `user.py`, so `trip_service` looks the users up and passes their names to `Trip.describe`.
 - **Owner:** the user who books a trip is its owner. The owner is always the first participant and cannot be removed. Only the owner can purchase the trip.
 - **Purchase:** `purchase_service.purchase_trip` changes the trip and its owner together. The trip is locked and keeps a record of the amount paid, the user's purchase counters grow and the points are earned. A rejected purchase changes neither of them.
-- **Points:** the numbers of the loyalty system live in `config`. A trip earns points only if its total price reaches a minimum, and a birthday gives points once, after the registration day.
+- **Points:** the numbers of the loyalty system live in `config`. A trip earns points only if its total price reaches a minimum, and points are earned only by purchasing trips.
 - **Layers:** `models/` has the rules, `repositories/` the files, `services/` the operations that join several of them and `cli/` only asks and shows. A layer never imports one above it, and an automated test checks it. Only `Console` reads the keyboard and writes to the screen.
-- **Console:** `App` receives its `Console`, its repositories, the catalogue and the day of the session, so the whole application can be tested with typed answers on any day. A person logs in by choosing a profile, and that is when the birthday points are granted.
+- **Console:** `App` receives its `Console`, its repositories, the catalogue and the day of the session, so the whole application can be tested with typed answers on any day. A person logs in by choosing a profile and typing its password.
+- **Passwords:** a profile is protected by a password. `PasswordHash` keeps only a salted scrypt hash and the parameters used to make it, so the cost can be raised without breaking old passwords, and the password is compared in constant time. The console reads it with `ask_secret`, which does not show what is typed. A profile saved before passwords existed gets one the first time it is chosen.
+- **Age:** pub crawls are only for people aged 18 or over, counted on the day of the activity with `User.age_on`. `age_check_service` checks it when an activity or a participant is added and again before purchasing.
 - **Guide status:** `guide_profile` is `None` until the user becomes a guide.
 - **Storage:** each user is saved in its own file, `data/users/<user_id>.json`. A user ID is checked before it is used as a file name. A trip file with a missing or unreadable field raises `InvalidTripFileError`, a user file raises `InvalidUserFileError`, and files saved by earlier versions still load when a sensible value exists.
 - **Exceptions:** each family shares a base class, so related errors can be caught together (`ActivityError`, `TripError`, `TripStorageError`, `CatalogError`, `PointsError`, `ParticipantError`, `UserStorageError`).
