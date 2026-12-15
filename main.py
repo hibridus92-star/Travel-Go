@@ -20,6 +20,7 @@ from exceptions.errors import (
     EmptyTripError,
     InsufficientPointsError,
     InvalidActivityNameError,
+    InvalidPasswordError,
     InvalidPriceError,
     InvalidStartTimeError,
     InvalidTripDatesError,
@@ -31,10 +32,12 @@ from exceptions.errors import (
     InvalidUserIdError,
     NotTripOwnerError,
     OwnerRemovalError,
+    PasswordAlreadySetError,
     ParticipantNotFoundError,
     TripLockedError,
     TripNotFoundError,
     UserNotFoundError,
+    WrongPasswordError,
 )
 import config
 from models.activity import Activity, GuideTour, Pubcrawl
@@ -42,6 +45,8 @@ from models.trip import Trip, TripStatus
 from models.user import User
 from repositories.activity_catalog import ActivityCatalog
 from repositories.trip_repository import TRIPS_DIR, TripRepository
+from repositories.user_repository import UserRepository
+from services.profile_service import create_profile, log_in, set_first_password
 from services.purchase_service import purchase_trip
 from services.trip_service import describe_trip, participant_names
 
@@ -333,6 +338,50 @@ def demo_purchase() -> None:
         print("6:", e)
 
 
+def demo_passwords() -> None:
+    """Passwords: only a salted hash is saved, a wrong one is rejected and old profiles must get one."""
+    users: UserRepository = UserRepository(os.path.join(DATA_DIR, "demo_passwords"))
+    shutil.rmtree(users.directory, ignore_errors=True)
+
+    # 1. A profile is created with a password, and only a hash is saved
+    ana: User = create_profile(users, "Ana", "Lopez", date(2000, 3, 10), "Murcia", "Spain", ["es", "en"], "my-secret-1234", date(2026, 12, 3))
+    saved: dict = ana.to_dict()["password"]
+    print("1: saved algorithm:", saved["algorithm"], "| salt:", saved["salt"][:12] + "...", "| hash:", saved["hash"][:12] + "...")
+    print("   the password is in the file:", "my-secret-1234" in open(os.path.join(users.directory, f"{ana.user_id}.json"), encoding="utf-8").read())
+
+    # 2. The right password is accepted, a wrong one is rejected
+    log_in(ana, "my-secret-1234")
+    print("2: right password accepted")
+    try:
+        log_in(ana, "my-secret-4321")
+    except WrongPasswordError as e:
+        print("   wrong password:", e)
+
+    # 3. The same password gives a different hash for each user, because of the salt
+    luis: User = create_profile(users, "Luis", "Gil", date(1990, 1, 3), "Madrid", "Spain", ["es"], "my-secret-1234", date(2026, 12, 3))
+    print("3: same password, same hash:", luis.to_dict()["password"]["hash"] == saved["hash"])
+
+    # 4. Passwords that break the rules are rejected and nothing is saved
+    for bad in ("short", "        ", "x" * 200):
+        try:
+            create_profile(users, "Eva", "Ruiz", date(1990, 1, 1), "Lima", "Peru", ["es"], bad, date(2026, 12, 3))
+        except InvalidPasswordError as e:
+            print("4:", e)
+    print("   profiles saved:", len(users.list_ids()))
+
+    # 5. A profile saved before passwords existed gets one the first time, and only once
+    old: User = User("Old", "Profile", date(1980, 5, 5), "Rome", "Italy", ["it"], registered_on=date(2025, 1, 1))
+    users.save(old)
+    print("5: has a password:", old.has_password)
+    set_first_password(users, old, "first-password-1")
+    print("   after setting it:", users.load(old.user_id).has_password)
+    try:
+        set_first_password(users, old, "another-password-2")
+    except PasswordAlreadySetError as e:
+        print("  ", e)
+    shutil.rmtree(users.directory, ignore_errors=True)
+
+
 def demo_participants() -> None:
     """Trips: how a trip manages its participants."""
     activity: GuideTour = GuideTour("Historic Walk", "La Valleta", "Central Square", Decimal("10.00"), MORNING, True)
@@ -535,6 +584,7 @@ DEMOS: dict[str, Callable[[], None]] = {
     "participants": demo_participants,
     "participant-persistence": demo_participant_persistence,
     "user-points": demo_user_points,
+    "passwords": demo_passwords,
     "user-persistence": demo_user_persistence,
     "user-storage": demo_user_storage,
 }

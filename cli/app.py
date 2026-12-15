@@ -12,6 +12,7 @@ import config
 from cli.console import Console, ConsoleClosedError
 from exceptions.errors import (
     ActivityError,
+    AuthenticationError,
     CatalogError,
     InvalidInputError,
     ParticipantError,
@@ -26,8 +27,15 @@ from models.user import USERS_DIR, User
 from repositories.activity_catalog import ActivityCatalog
 from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
-from services.input_parsing import clean_text, parse_birth_date, parse_iso_date, parse_languages, parse_trip_start
-from services.profile_service import HostProgress, create_profile, host_progress
+from services.input_parsing import (
+    clean_text,
+    parse_birth_date,
+    parse_iso_date,
+    parse_languages,
+    parse_new_password,
+    parse_trip_start,
+)
+from services.profile_service import HostProgress, create_profile, host_progress, log_in, set_first_password
 from services.purchase_service import PurchaseReceipt, purchase_and_save
 from services.trip_planning_service import (
     available_activities,
@@ -40,7 +48,7 @@ from services.trip_service import participant_names
 
 # Errors that mean "that did not work, try something else", not "the program is broken"
 EXPECTED_ERRORS = (
-    ActivityError, CatalogError, InvalidInputError, ParticipantError,
+    ActivityError, AuthenticationError, CatalogError, InvalidInputError, ParticipantError,
     PointsError, TripError, TripStorageError, UserStorageError,
 )
 
@@ -156,12 +164,13 @@ class App:
         languages: list[str] = self._ask_valid(
             "Languages, separated by commas (for example es, en): ", parse_languages
         )
+        password: str = self._ask_new_password()
 
         profile: User | None = None
 
         def create() -> None:
             nonlocal profile
-            profile = create_profile(self._users, name, surname, birth_date, city, country, languages, self._today)
+            profile = create_profile(self._users, name, surname, birth_date, city, country, languages, password, self._today)
 
         self._guarded(create)
         if profile is not None:
@@ -181,8 +190,39 @@ class App:
         if choice is None:
             return None
         user: User = profiles[choice]
+        if not user.has_password:
+            # A profile saved before passwords existed: it has to be protected before it can be used
+            self._say("This profile has no password yet. Choose one to protect it.")
+            self._guarded(lambda: set_first_password(self._users, user, self._ask_new_password()))
+            if not user.has_password:
+                return None
+            self._say("Password saved.")
+        elif not self._ask_password(user):
+            return None
         self._say(f"Welcome back, {user.name}!")
         return user
+
+    def _ask_new_password(self) -> str:
+        """Ask for a new password twice, until it follows the rules and both times are the same."""
+        while True:
+            first: str = self._console.ask_secret(f"Password (at least {config.PASSWORD_MIN_LENGTH} characters): ")
+            second: str = self._console.ask_secret("Repeat the password: ")
+            try:
+                return parse_new_password(first, second)
+            except InvalidInputError as error:
+                self._say(f"Error: {error}")
+
+    def _ask_password(self, user: User) -> bool:
+        """Ask for the password of a profile. After too many wrong ones, go back to the start screen."""
+        for attempt in range(1, config.MAX_LOGIN_ATTEMPTS + 1):
+            try:
+                log_in(user, self._console.ask_secret("Password: "))
+                return True
+            except AuthenticationError:
+                left: int = config.MAX_LOGIN_ATTEMPTS - attempt
+                self._say("Wrong password." + (f" You have {left} more attempt(s)." if left else ""))
+        self._say("Too many wrong passwords. Back to the start screen.")
+        return False
 
     # --- main menu -------------------------------------------------------------
 

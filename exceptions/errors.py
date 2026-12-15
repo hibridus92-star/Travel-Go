@@ -273,3 +273,31 @@ class InvalidInputError(Exception):
         self.field: str = field
         self.reason: str = reason
         super().__init__(f"{field}: {reason}.")
+
+
+class AuthenticationError(Exception):
+    """Base exception for problems with passwords and logging in."""
+
+
+class InvalidPasswordError(AuthenticationError):
+    """Raised when a new password does not follow the rules."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason: str = reason
+        super().__init__(f"Invalid password: {reason}.")
+
+
+class WrongPasswordError(AuthenticationError):
+    """Raised when the password typed is not the one of the user."""
+
+    def __init__(self, user_id: str) -> None:
+        self.user_id: str = user_id
+        super().__init__("Wrong password.")
+
+
+class PasswordAlreadySetError(AuthenticationError):
+    """Raised when a first password is set on a user that already has one."""
+
+    def __init__(self, user_id: str) -> None:
+        self.user_id: str = user_id
+        super().__init__(f"User {user_id!r} already has a password.")

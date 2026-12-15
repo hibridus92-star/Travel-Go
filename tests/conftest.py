@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+import config
 from models.activity import GuideTour, Pubcrawl
 from models.trip import Trip
 from repositories.activity_catalog import ActivityCatalog
@@ -12,6 +13,15 @@ from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
 
 SHIPPED_CATALOG: Path = Path(__file__).resolve().parent.parent / "catalog" / "activities.json"
+
+
+@pytest.fixture(autouse=True)
+def cheap_password_hashing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hash passwords with a tiny cost in the tests, so that creating a profile is not slow.
+
+    The tests that check the real cost undo this with monkeypatch.undo().
+    """
+    monkeypatch.setattr(config, "PASSWORD_SCRYPT_N", 16)
 
 
 @pytest.fixture

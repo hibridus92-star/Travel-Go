@@ -4,7 +4,8 @@ The console and any future interface share these rules, so none of them lives in
 """
 from datetime import date
 
-from exceptions.errors import InvalidInputError
+from exceptions.errors import InvalidInputError, InvalidPasswordError
+from models.password import check_password_rules
 
 
 def clean_text(field: str, value: str) -> str:
@@ -53,3 +54,14 @@ def parse_languages(text: str) -> list[str]:
     if not languages:
         raise InvalidInputError("Languages", "write at least one, separated by commas (for example es, en)")
     return languages
+
+
+def parse_new_password(password: str, confirmation: str) -> str:
+    """Check a new password and that it was typed the same twice. It is not trimmed: spaces can be part of it."""
+    try:
+        check_password_rules(password)
+    except InvalidPasswordError as error:
+        raise InvalidInputError("Password", error.reason) from None
+    if password != confirmation:
+        raise InvalidInputError("Password", "the two passwords are not the same")
+    return password

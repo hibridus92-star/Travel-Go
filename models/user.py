@@ -17,6 +17,7 @@ from exceptions.errors import (
 )
 from models.identifiers import is_safe_id, new_id
 from models.money import parse_price
+from models.password import PasswordHash
 
 USERS_DIR: str = os.path.join("data", "users")
 
@@ -39,7 +40,7 @@ def _read_count(data: dict, field: str) -> int:
 class User:
     def __init__(self, name: str, surname: str, birth_date: date, city: str,
                  country: str, languages: list[str], user_id: str | None = None,
-                 registered_on: date | None = None) -> None:
+                 registered_on: date | None = None, password: str | None = None) -> None:
         self.name: str = name
         self.surname: str = surname
         self.birth_date: date = birth_date
@@ -61,10 +62,26 @@ class User:
         self._total_paid: Decimal = Decimal("0.00")
         self.guide_profile: object | None = None
 
+        # Only a hash of the password is kept. A user without one comes from an older file.
+        self._password: PasswordHash | None = None if password is None else PasswordHash.create(password)
+
     @property
     def user_id(self) -> str:
         """Return the user's unique ID (read-only)."""
         return self._user_id
+
+    @property
+    def has_password(self) -> bool:
+        """True if the user is protected by a password."""
+        return self._password is not None
+
+    def set_password(self, password: str) -> None:
+        """Protect the user with a new password. The rules are checked before anything changes."""
+        self._password = PasswordHash.create(password)
+
+    def check_password(self, password: str) -> bool:
+        """True if the password is the one of the user. A user without a password never matches."""
+        return self._password is not None and self._password.matches(password)
 
     @property
     def registered_on(self) -> date:
@@ -135,6 +152,7 @@ class User:
             'registered_on': self.registered_on.isoformat(),
             'trips_purchased': self.trips_purchased,
             'total_paid': str(self.total_paid),
+            'password': None if self._password is None else self._password.to_dict(),
         }
 
     @classmethod
@@ -159,6 +177,14 @@ class User:
         except InvalidPriceError:
             raise InvalidUserFileError('total_paid', f"{data['total_paid']!r} is not an amount of money") from None
 
+        saved_password: object = data.get('password')
+        password_hash: PasswordHash | None = None
+        if saved_password is not None:
+            try:
+                password_hash = PasswordHash.from_dict(saved_password)  # type: ignore[arg-type]
+            except (KeyError, TypeError, ValueError) as error:
+                raise InvalidUserFileError('password', f"it is not a valid password hash ({error})") from None
+
         user: User = cls(
             name=data['name'],
             surname=data['surname'],
@@ -174,6 +200,7 @@ class User:
         user._travel_points = balance
         user._trips_purchased = trips_purchased
         user._total_paid = total_paid
+        user._password = password_hash
 
         return user
 

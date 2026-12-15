@@ -16,3 +16,13 @@ MIN_TRIP_PRICE_FOR_POINTS: Decimal = Decimal("25.00")
 HOST_MIN_TRIPS: int = 5
 HOST_MIN_TOTAL_PAID: Decimal = Decimal("200.00")
 HOST_LANGUAGE: str = "en"
+
+# Passwords: scrypt costs about 128 * n * r bytes of memory, which makes guessing slow and expensive.
+PASSWORD_MIN_LENGTH: int = 8
+PASSWORD_MAX_LENGTH: int = 128
+PASSWORD_SCRYPT_N: int = 2 ** 14
+PASSWORD_SCRYPT_R: int = 8
+PASSWORD_SCRYPT_P: int = 1
+
+# How many times the password can be typed wrongly before going back to the start screen.
+MAX_LOGIN_ATTEMPTS: int = 3
