@@ -9,7 +9,7 @@ import config
 from exceptions.errors import InvalidInputError
 from models.user import User
 from repositories.user_repository import UserRepository
-from services.profile_service import HostProgress, create_profile, host_progress, log_in
+from services.profile_service import HostProgress, create_profile, host_progress
 
 TODAY: date = date(2026, 11, 30)
 
@@ -66,31 +66,6 @@ def test_invalid_values_are_rejected_and_nothing_is_saved(users_repo: UserReposi
         make_profile(users_repo, **changes)
     assert error.value.field == field
     assert users_repo.list_ids() == []
-
-
-# --- logging in -----------------------------------------------------------
-
-def test_logging_in_on_the_birthday_gives_the_points_and_saves_the_user(users_repo: UserRepository) -> None:
-    user: User = make_profile(users_repo, birth_date=date(2000, 3, 10), today=date(2026, 1, 1))
-
-    points: int = log_in(users_repo, user, date(2026, 3, 10))
-
-    assert points == config.POINTS_PER_BIRTHDAY
-    assert users_repo.load(user.user_id).travel_points == config.POINTS_PER_BIRTHDAY
-
-
-def test_logging_in_on_a_normal_day_gives_nothing_and_does_not_need_saving(users_repo: UserRepository) -> None:
-    user: User = make_profile(users_repo)
-    users_repo.load(user.user_id)  # exists on disk
-    assert log_in(users_repo, user, date(2026, 12, 1)) == 0
-    assert user.travel_points == 0
-
-
-def test_the_birthday_is_given_once_even_if_the_user_logs_in_twice(users_repo: UserRepository) -> None:
-    user: User = make_profile(users_repo, birth_date=date(2000, 3, 10), today=date(2026, 1, 1))
-    log_in(users_repo, user, date(2026, 3, 10))
-    assert log_in(users_repo, users_repo.load(user.user_id), date(2026, 3, 10)) == 0
-    assert users_repo.load(user.user_id).travel_points == config.POINTS_PER_BIRTHDAY
 
 
 # --- host progress --------------------------------------------------------

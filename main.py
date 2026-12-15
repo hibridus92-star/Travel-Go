@@ -28,7 +28,6 @@ from exceptions.errors import (
     InvalidTypeError,
     InvalidPointsAmountError,
     InvalidTravelPointsBalanceError,
-    InvalidUserFileError,
     InvalidUserIdError,
     NotTripOwnerError,
     OwnerRemovalError,
@@ -334,36 +333,6 @@ def demo_purchase() -> None:
         print("6:", e)
 
 
-def demo_birthday_points() -> None:
-    """Birthday points: once per birthday, never before the first one after registering."""
-    ana: User = User("Ana", "Lopez", date(2000, 3, 10), "Murcia", "Spain", ["es"], user_id="ana", registered_on=date(2026, 1, 1))
-    print("Registered on", ana.registered_on, "| birthday on 10 March")
-
-    for today in (date(2026, 3, 9), date(2026, 3, 10), date(2026, 3, 10), date(2027, 3, 9), date(2027, 3, 10), date(2030, 7, 1)):
-        given: int = ana.award_birthday_points(today)
-        print(f"  login on {today}: +{given} points -> {ana.travel_points} (last award year: {ana.last_birthday_award_year})")
-
-    # Someone born on 29 February celebrates on the 28th in the years without a 29 February
-    leap: User = User("Leo", "Gil", date(2000, 2, 29), "Madrid", "Spain", ["es"], registered_on=date(2026, 6, 1))
-    print("Born on 29 February:")
-    for today in (date(2027, 2, 27), date(2027, 2, 28), date(2028, 2, 28), date(2028, 2, 29)):
-        print(f"  login on {today}: +{leap.award_birthday_points(today)} points")
-
-    # An older file has no registration day: the user counts as registered today
-    old: dict = ana.to_dict()
-    for field in ("registered_on", "trips_purchased", "total_paid", "last_birthday_award_year"):
-        del old[field]
-    print("Older file loads with registered_on =", User.from_dict(old).registered_on == date.today() and "today")
-
-    # A value that makes no sense is rejected and the error names the field
-    broken: dict = ana.to_dict()
-    broken["trips_purchased"] = -1
-    try:
-        User.from_dict(broken)
-    except InvalidUserFileError as e:
-        print("Rejected:", e)
-
-
 def demo_participants() -> None:
     """Trips: how a trip manages its participants."""
     activity: GuideTour = GuideTour("Historic Walk", "La Valleta", "Central Square", Decimal("10.00"), MORNING, True)
@@ -563,7 +532,6 @@ DEMOS: dict[str, Callable[[], None]] = {
     "trip-dates": demo_trip_dates,
     "trip-lifecycle": demo_trip_lifecycle,
     "purchase": demo_purchase,
-    "birthday-points": demo_birthday_points,
     "participants": demo_participants,
     "participant-persistence": demo_participant_persistence,
     "user-points": demo_user_points,

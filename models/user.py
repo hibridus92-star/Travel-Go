@@ -6,7 +6,6 @@ import os
 from datetime import date
 from decimal import Decimal
 
-import config
 from exceptions.errors import (
     InsufficientPointsError,
     InvalidPointsAmountError,
@@ -27,17 +26,6 @@ def _user_path(user_id: str, directory: str) -> str:
     if not is_safe_id(user_id):
         raise InvalidUserIdError(user_id)
     return os.path.join(directory, f"{user_id}.json")
-
-
-def _birthday_in(birth_date: date, year: int) -> date:
-    """The day a birthday is celebrated in a year.
-
-    Someone born on 29 February celebrates on 28 February in the years that are not leap years.
-    """
-    try:
-        return birth_date.replace(year=year)
-    except ValueError:  # 29 February in a year without 29 February
-        return date(year, 2, 28)
 
 
 def _read_count(data: dict, field: str) -> int:
@@ -71,7 +59,6 @@ class User:
         self._travel_points: int = 0
         self._trips_purchased: int = 0
         self._total_paid: Decimal = Decimal("0.00")
-        self._last_birthday_award_year: int | None = None
         self.guide_profile: object | None = None
 
     @property
@@ -110,39 +97,12 @@ class User:
         """Return the total amount the user has paid for trips (read-only)."""
         return self._total_paid
 
-    @property
-    def last_birthday_award_year(self) -> int | None:
-        """Return the year of the last birthday that gave points, or None (read-only)."""
-        return self._last_birthday_award_year
-
     def record_purchase(self, amount_paid: Decimal | int | str) -> None:
         """Count a purchased trip and add the amount actually paid to the total."""
         amount: Decimal = parse_price(amount_paid)  # validate before changing anything
 
         self._trips_purchased += 1
         self._total_paid += amount
-
-    def award_birthday_points(self, today: date) -> int:
-        """Give the birthday points if a birthday has passed since the last award.
-
-        Meant to be called when the user logs in. A birthday gives points only if it is after
-        the registration day, and at most once: if several birthdays passed without logging in,
-        one award is given for the latest and the missed ones are lost. Returns the points
-        given, which is 0 when there is nothing to award.
-        """
-        birthday: date = _birthday_in(self.birth_date, today.year)
-        if birthday > today:  # this year's birthday has not come yet, so the latest one was last year
-            birthday = _birthday_in(self.birth_date, today.year - 1)
-
-        already_awarded: bool = (
-            self._last_birthday_award_year is not None and birthday.year <= self._last_birthday_award_year
-        )
-        if birthday <= self._registered_on or already_awarded:
-            return 0
-
-        self.earn_points(config.POINTS_PER_BIRTHDAY)
-        self._last_birthday_award_year = birthday.year
-        return config.POINTS_PER_BIRTHDAY
 
     def earn_points(self, amount: int) -> None:
         """Add travel points to the user's balance."""
@@ -175,7 +135,6 @@ class User:
             'registered_on': self.registered_on.isoformat(),
             'trips_purchased': self.trips_purchased,
             'total_paid': str(self.total_paid),
-            'last_birthday_award_year': self.last_birthday_award_year,
         }
 
     @classmethod
@@ -199,9 +158,6 @@ class User:
             total_paid: Decimal = parse_price(data.get('total_paid', "0.00"))
         except InvalidPriceError:
             raise InvalidUserFileError('total_paid', f"{data['total_paid']!r} is not an amount of money") from None
-        award_year: object = data.get('last_birthday_award_year')
-        if award_year is not None and (isinstance(award_year, bool) or not isinstance(award_year, int)):
-            raise InvalidUserFileError('last_birthday_award_year', f"{award_year!r} is not a year")
 
         user: User = cls(
             name=data['name'],
@@ -218,7 +174,6 @@ class User:
         user._travel_points = balance
         user._trips_purchased = trips_purchased
         user._total_paid = total_paid
-        user._last_birthday_award_year = award_year  # type: ignore[assignment]
 
         return user
 

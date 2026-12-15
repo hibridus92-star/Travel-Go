@@ -1,10 +1,9 @@
-"""Tests for the loyalty data of a User: registration day, purchases and birthday points."""
+"""Tests for the loyalty data of a User: registration day, purchases and new users."""
 from datetime import date
 from decimal import Decimal
 
 import pytest
 
-import config
 from exceptions.errors import InvalidPriceError, InvalidUserFileError, UserStorageError
 from models.user import User
 
@@ -76,122 +75,52 @@ def test_the_purchase_data_cannot_be_assigned_directly() -> None:
         user.total_paid = Decimal("500.00")  # type: ignore[misc]
 
 
-# --- birthday points ------------------------------------------------------
-# Born on 10 March 2000 and registered on 1 January 2026 unless a test says otherwise.
-
-def test_nothing_is_awarded_before_the_first_birthday_after_registering() -> None:
-    user: User = make_user()
-    assert user.award_birthday_points(date(2026, 3, 9)) == 0
-    assert user.travel_points == 0
-    assert user.last_birthday_award_year is None
-
-
-def test_the_first_birthday_after_registering_gives_the_points() -> None:
-    user: User = make_user()
-    assert user.award_birthday_points(date(2026, 3, 10)) == config.POINTS_PER_BIRTHDAY
-    assert user.travel_points == config.POINTS_PER_BIRTHDAY
-    assert user.last_birthday_award_year == 2026
-
-
-def test_a_birthday_is_awarded_late_if_the_user_logs_in_afterwards() -> None:
-    user: User = make_user()
-    assert user.award_birthday_points(date(2026, 6, 1)) == config.POINTS_PER_BIRTHDAY
-
-
-def test_a_birthday_is_awarded_only_once() -> None:
-    user: User = make_user()
-    user.award_birthday_points(date(2026, 3, 10))
-    assert user.award_birthday_points(date(2026, 3, 10)) == 0
-    assert user.award_birthday_points(date(2026, 12, 31)) == 0
-    assert user.award_birthday_points(date(2027, 3, 9)) == 0  # still the 2026 birthday
-    assert user.travel_points == config.POINTS_PER_BIRTHDAY
-
-
-def test_the_next_year_gives_points_again() -> None:
-    user: User = make_user()
-    user.award_birthday_points(date(2026, 3, 10))
-    assert user.award_birthday_points(date(2027, 3, 10)) == config.POINTS_PER_BIRTHDAY
-    assert user.travel_points == 2 * config.POINTS_PER_BIRTHDAY
-    assert user.last_birthday_award_year == 2027
-
-
-def test_missed_birthdays_are_lost_and_only_the_latest_is_awarded() -> None:
-    user: User = make_user()
-    user.award_birthday_points(date(2026, 3, 10))
-    assert user.award_birthday_points(date(2029, 6, 1)) == config.POINTS_PER_BIRTHDAY  # 2027 and 2028 are lost
-    assert user.travel_points == 2 * config.POINTS_PER_BIRTHDAY
-    assert user.last_birthday_award_year == 2029
-
-
-def test_registering_on_the_birthday_does_not_give_points_that_day() -> None:
-    user: User = make_user(registered_on=date(2026, 3, 10))
-    assert user.award_birthday_points(date(2026, 3, 10)) == 0
-    assert user.award_birthday_points(date(2027, 3, 10)) == config.POINTS_PER_BIRTHDAY
-
-
-def test_registering_just_after_the_birthday_waits_for_the_next_one() -> None:
-    user: User = make_user(registered_on=date(2026, 3, 11))
-    assert user.award_birthday_points(date(2026, 12, 1)) == 0
-    assert user.award_birthday_points(date(2027, 3, 10)) == config.POINTS_PER_BIRTHDAY
-
-
-def test_a_leap_day_birthday_is_celebrated_on_28_february_in_other_years() -> None:
-    user: User = make_user(birth_date=date(2000, 2, 29), registered_on=date(2026, 6, 1))
-    assert user.award_birthday_points(date(2027, 2, 27)) == 0
-    assert user.award_birthday_points(date(2027, 2, 28)) == config.POINTS_PER_BIRTHDAY  # 2027 is not a leap year
-    assert user.award_birthday_points(date(2028, 2, 28)) == 0  # in 2028 it moves to the 29th
-    assert user.award_birthday_points(date(2028, 2, 29)) == config.POINTS_PER_BIRTHDAY
-
-
-def test_the_points_come_from_the_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(config, "POINTS_PER_BIRTHDAY", 55)
-    user: User = make_user()
-    assert user.award_birthday_points(date(2026, 3, 10)) == 55
-    assert user.travel_points == 55
-
-
 # --- saving ---------------------------------------------------------------
 
 def test_the_loyalty_data_survives_a_round_trip() -> None:
     user: User = make_user()
     user.record_purchase("107.70")
-    user.award_birthday_points(date(2026, 3, 10))
+    user.earn_points(40)
 
     loaded: User = User.from_dict(user.to_dict())
 
     assert loaded.registered_on == REGISTERED
     assert loaded.trips_purchased == 1
     assert loaded.total_paid == Decimal("107.70")
-    assert loaded.last_birthday_award_year == 2026
-    assert loaded.travel_points == config.POINTS_PER_BIRTHDAY
+    assert loaded.travel_points == 40
     assert loaded.to_dict() == user.to_dict()
-
-
-def test_a_loaded_user_does_not_get_the_same_birthday_twice() -> None:
-    user: User = make_user()
-    user.award_birthday_points(date(2026, 3, 10))
-    loaded: User = User.from_dict(user.to_dict())
-    assert loaded.award_birthday_points(date(2026, 3, 10)) == 0
 
 
 def test_the_dictionary_uses_text_for_the_day_and_the_money() -> None:
     saved: dict = make_user().to_dict()
     assert saved["registered_on"] == "2026-01-01"
     assert saved["total_paid"] == "0.00"
-    assert saved["last_birthday_award_year"] is None
+
+
+def test_the_saved_data_has_no_trace_of_birthday_points() -> None:
+    assert "last_birthday_award_year" not in make_user().to_dict()
+
+
+def test_a_file_saved_when_birthdays_gave_points_still_loads_and_ignores_that_field() -> None:
+    saved: dict = make_user().to_dict()
+    saved["last_birthday_award_year"] = 2026  # written by an earlier version
+
+    loaded: User = User.from_dict(saved)
+
+    assert "last_birthday_award_year" not in loaded.to_dict()
+    assert loaded.travel_points == 0
 
 
 def test_a_file_saved_before_the_loyalty_data_still_loads() -> None:
     saved: dict = make_user().to_dict()
-    for field in ("registered_on", "trips_purchased", "total_paid", "last_birthday_award_year"):
+    for field in ("registered_on", "trips_purchased", "total_paid"):
         del saved[field]
 
     loaded: User = User.from_dict(saved)
 
-    assert loaded.registered_on == date.today()  # an older user counts as registered now: no points for the past
+    assert loaded.registered_on == date.today()  # an older user counts as registered now
     assert loaded.trips_purchased == 0
     assert loaded.total_paid == Decimal("0.00")
-    assert loaded.last_birthday_award_year is None
 
 
 @pytest.mark.parametrize(
@@ -206,8 +135,6 @@ def test_a_file_saved_before_the_loyalty_data_still_loads() -> None:
         ("total_paid", "-5.00"),
         ("total_paid", "lots"),
         ("total_paid", 9.99),
-        ("last_birthday_award_year", "2026"),
-        ("last_birthday_award_year", True),
     ],
 )
 def test_a_saved_value_that_does_not_make_sense_is_rejected_and_names_the_field(field: str, bad_value: object) -> None:

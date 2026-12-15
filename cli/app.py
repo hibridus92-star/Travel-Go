@@ -27,7 +27,7 @@ from repositories.activity_catalog import ActivityCatalog
 from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
 from services.input_parsing import clean_text, parse_birth_date, parse_iso_date, parse_languages, parse_trip_start
-from services.profile_service import HostProgress, create_profile, host_progress, log_in
+from services.profile_service import HostProgress, create_profile, host_progress
 from services.purchase_service import PurchaseReceipt, purchase_and_save
 from services.trip_planning_service import (
     available_activities,
@@ -181,10 +181,7 @@ class App:
         if choice is None:
             return None
         user: User = profiles[choice]
-        points: int = log_in(self._users, user, self._today)
         self._say(f"Welcome back, {user.name}!")
-        if points > 0:
-            self._say(f"Happy birthday! You earned {points} travel points.")
         return user
 
     # --- main menu -------------------------------------------------------------

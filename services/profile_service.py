@@ -51,17 +51,6 @@ def create_profile(users: UserRepository, name: str, surname: str, birth_date: d
     return user
 
 
-def log_in(users: UserRepository, user: User, today: date) -> int:
-    """Log a user in. The birthday points are granted here, and the user is saved if they were.
-
-    Returns the points granted, which is 0 on most days.
-    """
-    points: int = user.award_birthday_points(today)
-    if points > 0:
-        users.save(user)
-    return points
-
-
 def host_progress(user: User) -> HostProgress:
     return HostProgress(
         trips_purchased=user.trips_purchased,

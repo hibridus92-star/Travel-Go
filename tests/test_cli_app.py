@@ -53,8 +53,7 @@ AddProfile = Callable[..., User]
 def add_profile(users_repo: UserRepository) -> AddProfile:
     """Save a profile before a test starts, so that it can be chosen or added to a trip.
 
-    By default the birthday (3 January) falls before the registration day, so logging in on
-    the day of the tests gives no birthday points unless a test asks for them.
+    By default the profile registered months before the day of the tests, so it is not a new user.
     """
     def add(name: str, surname: str = "Test", birth_date: date = date(1990, 1, 3), city: str = "Madrid",
             languages: list | None = None, registered_on: date = date(2026, 6, 1),
@@ -185,28 +184,13 @@ def test_the_profiles_are_listed_by_name(run_app: RunApp, add_profile: AddProfil
     assert session.transcript.index("1. Ana Test") < session.transcript.index("2. Luis Test")
 
 
-def test_logging_in_on_the_birthday_greets_and_saves_the_points(run_app: RunApp, add_profile: AddProfile, users_repo: UserRepository) -> None:
+def test_there_are_no_birthday_greetings_or_points(run_app: RunApp, add_profile: AddProfile, users_repo: UserRepository) -> None:
     ana: User = add_profile("Ana", birth_date=date(2000, 11, 30), registered_on=date(2026, 1, 1))  # 30 November: today
 
     session = run_app(["2", "1", "0"])
 
-    assert "Happy birthday! You earned 20 travel points." in session.transcript
-    assert users_repo.load(ana.user_id).travel_points == 20
-
-
-def test_there_is_no_greeting_on_a_normal_day(run_app: RunApp, add_profile: AddProfile) -> None:
-    add_profile("Ana", birth_date=date(2000, 3, 10), registered_on=date(2026, 6, 1))
-    assert "Happy birthday" not in run_app(["2", "1", "0"]).transcript
-
-
-def test_a_birthday_that_passed_since_registering_is_given_late_on_the_next_login(run_app: RunApp, add_profile: AddProfile,
-                                                                                  users_repo: UserRepository) -> None:
-    ana: User = add_profile("Ana", birth_date=date(2000, 3, 10), registered_on=date(2026, 1, 1))  # 10 March has passed
-
-    session = run_app(["2", "1", "0"])
-
-    assert "Happy birthday! You earned 20 travel points." in session.transcript
-    assert users_repo.load(ana.user_id).last_birthday_award_year == 2026
+    assert "birthday" not in session.transcript.lower()
+    assert users_repo.load(ana.user_id).travel_points == 0
 
 
 def test_a_damaged_profile_file_is_reported_but_the_others_can_be_chosen(run_app: RunApp, add_profile: AddProfile, users_repo: UserRepository) -> None:
