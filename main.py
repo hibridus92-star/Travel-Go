@@ -20,6 +20,7 @@ from exceptions.errors import (
     EmptyTripError,
     InsufficientPointsError,
     InvalidActivityNameError,
+    InvalidPasswordError,
     InvalidPriceError,
     InvalidStartTimeError,
     InvalidTripDatesError,
@@ -28,14 +29,15 @@ from exceptions.errors import (
     InvalidTypeError,
     InvalidPointsAmountError,
     InvalidTravelPointsBalanceError,
-    InvalidUserFileError,
     InvalidUserIdError,
     NotTripOwnerError,
     OwnerRemovalError,
+    PasswordAlreadySetError,
     ParticipantNotFoundError,
     TripLockedError,
     TripNotFoundError,
     UserNotFoundError,
+    WrongPasswordError,
 )
 import config
 from models.activity import Activity, GuideTour, Pubcrawl
@@ -43,6 +45,8 @@ from models.trip import Trip, TripStatus
 from models.user import User
 from repositories.activity_catalog import ActivityCatalog
 from repositories.trip_repository import TRIPS_DIR, TripRepository
+from repositories.user_repository import UserRepository
+from services.profile_service import create_profile, log_in, set_first_password
 from services.purchase_service import purchase_trip
 from services.trip_service import describe_trip, participant_names
 
@@ -334,34 +338,48 @@ def demo_purchase() -> None:
         print("6:", e)
 
 
-def demo_birthday_points() -> None:
-    """Birthday points: once per birthday, never before the first one after registering."""
-    ana: User = User("Ana", "Lopez", date(2000, 3, 10), "Murcia", "Spain", ["es"], user_id="ana", registered_on=date(2026, 1, 1))
-    print("Registered on", ana.registered_on, "| birthday on 10 March")
+def demo_passwords() -> None:
+    """Passwords: only a salted hash is saved, a wrong one is rejected and old profiles must get one."""
+    users: UserRepository = UserRepository(os.path.join(DATA_DIR, "demo_passwords"))
+    shutil.rmtree(users.directory, ignore_errors=True)
 
-    for today in (date(2026, 3, 9), date(2026, 3, 10), date(2026, 3, 10), date(2027, 3, 9), date(2027, 3, 10), date(2030, 7, 1)):
-        given: int = ana.award_birthday_points(today)
-        print(f"  login on {today}: +{given} points -> {ana.travel_points} (last award year: {ana.last_birthday_award_year})")
+    # 1. A profile is created with a password, and only a hash is saved
+    ana: User = create_profile(users, "Ana", "Lopez", date(2000, 3, 10), "Murcia", "Spain", ["es", "en"], "my-secret-1234", date(2026, 12, 3))
+    saved: dict = ana.to_dict()["password"]
+    print("1: saved algorithm:", saved["algorithm"], "| salt:", saved["salt"][:12] + "...", "| hash:", saved["hash"][:12] + "...")
+    print("   the password is in the file:", "my-secret-1234" in open(os.path.join(users.directory, f"{ana.user_id}.json"), encoding="utf-8").read())
 
-    # Someone born on 29 February celebrates on the 28th in the years without a 29 February
-    leap: User = User("Leo", "Gil", date(2000, 2, 29), "Madrid", "Spain", ["es"], registered_on=date(2026, 6, 1))
-    print("Born on 29 February:")
-    for today in (date(2027, 2, 27), date(2027, 2, 28), date(2028, 2, 28), date(2028, 2, 29)):
-        print(f"  login on {today}: +{leap.award_birthday_points(today)} points")
-
-    # An older file has no registration day: the user counts as registered today
-    old: dict = ana.to_dict()
-    for field in ("registered_on", "trips_purchased", "total_paid", "last_birthday_award_year"):
-        del old[field]
-    print("Older file loads with registered_on =", User.from_dict(old).registered_on == date.today() and "today")
-
-    # A value that makes no sense is rejected and the error names the field
-    broken: dict = ana.to_dict()
-    broken["trips_purchased"] = -1
+    # 2. The right password is accepted, a wrong one is rejected
+    log_in(ana, "my-secret-1234")
+    print("2: right password accepted")
     try:
-        User.from_dict(broken)
-    except InvalidUserFileError as e:
-        print("Rejected:", e)
+        log_in(ana, "my-secret-4321")
+    except WrongPasswordError as e:
+        print("   wrong password:", e)
+
+    # 3. The same password gives a different hash for each user, because of the salt
+    luis: User = create_profile(users, "Luis", "Gil", date(1990, 1, 3), "Madrid", "Spain", ["es"], "my-secret-1234", date(2026, 12, 3))
+    print("3: same password, same hash:", luis.to_dict()["password"]["hash"] == saved["hash"])
+
+    # 4. Passwords that break the rules are rejected and nothing is saved
+    for bad in ("short", "        ", "x" * 200):
+        try:
+            create_profile(users, "Eva", "Ruiz", date(1990, 1, 1), "Lima", "Peru", ["es"], bad, date(2026, 12, 3))
+        except InvalidPasswordError as e:
+            print("4:", e)
+    print("   profiles saved:", len(users.list_ids()))
+
+    # 5. A profile saved before passwords existed gets one the first time, and only once
+    old: User = User("Old", "Profile", date(1980, 5, 5), "Rome", "Italy", ["it"], registered_on=date(2025, 1, 1))
+    users.save(old)
+    print("5: has a password:", old.has_password)
+    set_first_password(users, old, "first-password-1")
+    print("   after setting it:", users.load(old.user_id).has_password)
+    try:
+        set_first_password(users, old, "another-password-2")
+    except PasswordAlreadySetError as e:
+        print("  ", e)
+    shutil.rmtree(users.directory, ignore_errors=True)
 
 
 def demo_participants() -> None:
@@ -563,10 +581,10 @@ DEMOS: dict[str, Callable[[], None]] = {
     "trip-dates": demo_trip_dates,
     "trip-lifecycle": demo_trip_lifecycle,
     "purchase": demo_purchase,
-    "birthday-points": demo_birthday_points,
     "participants": demo_participants,
     "participant-persistence": demo_participant_persistence,
     "user-points": demo_user_points,
+    "passwords": demo_passwords,
     "user-persistence": demo_user_persistence,
     "user-storage": demo_user_storage,
 }

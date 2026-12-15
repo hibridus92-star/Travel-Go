@@ -12,10 +12,20 @@ POINTS_PER_TRIP: int = 40
 # ...as long as the trip costs at least this much before any discount.
 MIN_TRIP_PRICE_FOR_POINTS: Decimal = Decimal("25.00")
 
-# Points a user earns on their birthday.
-POINTS_PER_BIRTHDAY: int = 20
-
 # What a user needs to become a host (the city and the host profile come in a later step).
 HOST_MIN_TRIPS: int = 5
 HOST_MIN_TOTAL_PAID: Decimal = Decimal("200.00")
 HOST_LANGUAGE: str = "en"
+
+# Passwords: scrypt costs about 128 * n * r bytes of memory, which makes guessing slow and expensive.
+PASSWORD_MIN_LENGTH: int = 8
+PASSWORD_MAX_LENGTH: int = 128
+PASSWORD_SCRYPT_N: int = 2 ** 14
+PASSWORD_SCRYPT_R: int = 8
+PASSWORD_SCRYPT_P: int = 1
+
+# How many times the password can be typed wrongly before going back to the start screen.
+MAX_LOGIN_ATTEMPTS: int = 3
+
+# The age needed to take part in a pub crawl, counted on the day of the activity.
+PUBCRAWL_MIN_AGE: int = 18

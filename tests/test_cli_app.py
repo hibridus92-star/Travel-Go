@@ -18,7 +18,7 @@ import pytest
 import cli.app
 from cli.app import App
 from cli.console import Console
-from exceptions.errors import TripLockedError, TripStorageError
+from exceptions.errors import PasswordAlreadySetError, TripLockedError, TripStorageError
 from models.activity import GuideTour
 from models.trip import Trip, TripStatus
 from models.user import User
@@ -26,7 +26,13 @@ from repositories.activity_catalog import ActivityCatalog
 from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
 
-CREATE_ANA: list = ["1", "Ana", "Lopez", "2000-03-10", "Murcia", "Spain", "es, en"]
+PASSWORD: str = "pass-1234"
+CREATE_ANA: list = ["1", "Ana", "Lopez", "2000-03-10", "Murcia", "Spain", "es, en", PASSWORD, PASSWORD]
+
+
+def login(number: int = 1) -> list:
+    """Choose the profile in that position of the list and type its password."""
+    return ["2", str(number), PASSWORD]
 START: date = date(2027, 3, 12)
 END: date = date(2027, 3, 16)
 
@@ -53,14 +59,14 @@ AddProfile = Callable[..., User]
 def add_profile(users_repo: UserRepository) -> AddProfile:
     """Save a profile before a test starts, so that it can be chosen or added to a trip.
 
-    By default the birthday (3 January) falls before the registration day, so logging in on
-    the day of the tests gives no birthday points unless a test asks for them.
+    By default the profile registered months before the day of the tests, so it is not a new user,
+    and its password is PASSWORD. Use password=None to save a profile from before passwords existed.
     """
     def add(name: str, surname: str = "Test", birth_date: date = date(1990, 1, 3), city: str = "Madrid",
             languages: list | None = None, registered_on: date = date(2026, 6, 1),
-            user_id: str | None = None) -> User:
+            user_id: str | None = None, password: str | None = PASSWORD) -> User:
         user: User = User(name, surname, birth_date, city, "Spain", languages or ["es", "en"],
-                          user_id=user_id, registered_on=registered_on)
+                          user_id=user_id, registered_on=registered_on, password=password)
         users_repo.save(user)
         return user
     return add
@@ -81,7 +87,14 @@ def run_app(users_repo: UserRepository, trips_repo: TripRepository, catalog: Act
             lines.append(prompt + answer)
             return answer
 
-        app: App = App(Console(fake_input, lines.append), users_repo.directory, trips_repo,
+        def fake_secret(prompt: str) -> str:
+            if not remaining:
+                lines.append(prompt)
+                raise EOFError
+            lines.append(prompt + "<hidden>")  # what is typed is never shown, exactly like getpass
+            return remaining.pop(0)
+
+        app: App = App(Console(fake_input, lines.append, fake_secret), users_repo.directory, trips_repo,
                        custom_catalog or catalog, today)
         app.run()
         return Session("\n".join(lines), remaining)
@@ -150,6 +163,10 @@ def test_every_wrong_value_is_explained_and_asked_again(run_app: RunApp, users_r
         "Murcia",
         "", "Spain",  # country
         "", ",", "es",  # languages
+        "short", "short",  # a password that is too short
+        "pass-1234", "pass-4321",  # two different passwords
+        "", "",  # nothing at all
+        PASSWORD, PASSWORD,
         "0",
     ])
 
@@ -158,12 +175,16 @@ def test_every_wrong_value_is_explained_and_asked_again(run_app: RunApp, users_r
     assert "Error: Birth date: it must be in the past." in session.transcript
     assert "Error: Country: it cannot be empty." in session.transcript
     assert count(session.transcript, "Error: Languages: write at least one") == 2
+    assert "Error: Password: it must have at least 8 characters." in session.transcript
+    assert "Error: Password: the two passwords are not the same." in session.transcript
+    assert count(session.transcript, "Error: Password:") == 3
     assert [u.languages for u in users_repo.load_all()[0]] == [["es"]]
+    assert users_repo.load_all()[0][0].check_password(PASSWORD)
     assert session.unused_answers == []
 
 
 def test_accents_in_a_name_are_kept(run_app: RunApp, users_repo: UserRepository) -> None:
-    session = run_app(["1", "Mar\u00eda", "Mu\u00f1oz", "2000-03-10", "M\u00e1laga", "Spain", "es", "1", "", "0"])
+    session = run_app(["1", "Mar\u00eda", "Mu\u00f1oz", "2000-03-10", "M\u00e1laga", "Spain", "es", PASSWORD, PASSWORD, "1", "", "0"])
     assert "Name: Mar\u00eda Mu\u00f1oz" in session.transcript
     assert users_repo.load_all()[0][0].city == "M\u00e1laga"
 
@@ -172,7 +193,7 @@ def test_accents_in_a_name_are_kept(run_app: RunApp, users_repo: UserRepository)
 
 def test_a_saved_profile_can_be_chosen(run_app: RunApp, add_profile: AddProfile) -> None:
     add_profile("Ana")
-    session = run_app(["2", "1", "0"])
+    session = run_app([*login(1), "0"])
     assert "1. Ana Test (Madrid)" in session.transcript
     assert "Welcome back, Ana!" in session.transcript
     assert session.unused_answers == []
@@ -185,34 +206,19 @@ def test_the_profiles_are_listed_by_name(run_app: RunApp, add_profile: AddProfil
     assert session.transcript.index("1. Ana Test") < session.transcript.index("2. Luis Test")
 
 
-def test_logging_in_on_the_birthday_greets_and_saves_the_points(run_app: RunApp, add_profile: AddProfile, users_repo: UserRepository) -> None:
+def test_there_are_no_birthday_greetings_or_points(run_app: RunApp, add_profile: AddProfile, users_repo: UserRepository) -> None:
     ana: User = add_profile("Ana", birth_date=date(2000, 11, 30), registered_on=date(2026, 1, 1))  # 30 November: today
 
-    session = run_app(["2", "1", "0"])
+    session = run_app([*login(1), "0"])
 
-    assert "Happy birthday! You earned 20 travel points." in session.transcript
-    assert users_repo.load(ana.user_id).travel_points == 20
-
-
-def test_there_is_no_greeting_on_a_normal_day(run_app: RunApp, add_profile: AddProfile) -> None:
-    add_profile("Ana", birth_date=date(2000, 3, 10), registered_on=date(2026, 6, 1))
-    assert "Happy birthday" not in run_app(["2", "1", "0"]).transcript
-
-
-def test_a_birthday_that_passed_since_registering_is_given_late_on_the_next_login(run_app: RunApp, add_profile: AddProfile,
-                                                                                  users_repo: UserRepository) -> None:
-    ana: User = add_profile("Ana", birth_date=date(2000, 3, 10), registered_on=date(2026, 1, 1))  # 10 March has passed
-
-    session = run_app(["2", "1", "0"])
-
-    assert "Happy birthday! You earned 20 travel points." in session.transcript
-    assert users_repo.load(ana.user_id).last_birthday_award_year == 2026
+    assert "birthday" not in session.transcript.lower()
+    assert users_repo.load(ana.user_id).travel_points == 0
 
 
 def test_a_damaged_profile_file_is_reported_but_the_others_can_be_chosen(run_app: RunApp, add_profile: AddProfile, users_repo: UserRepository) -> None:
     add_profile("Ana")
     (Path(users_repo.directory) / "broken.json").write_text("{ not json", encoding="utf-8")
-    session = run_app(["2", "1", "0"])
+    session = run_app([*login(1), "0"])
     assert "Warning: 1 saved profile file(s) could not be read and are not listed." in session.transcript
     assert "Welcome back, Ana!" in session.transcript
 
@@ -220,7 +226,7 @@ def test_a_damaged_profile_file_is_reported_but_the_others_can_be_chosen(run_app
 def test_switching_profile_goes_back_to_the_start_screen(run_app: RunApp, add_profile: AddProfile) -> None:
     add_profile("Ana")
     add_profile("Luis")
-    session = run_app(["2", "1", "5", "2", "2", "0"])
+    session = run_app([*login(1), "5", *login(2), "0"])
     assert "--- Main menu (Ana) ---" in session.transcript
     assert "--- Main menu (Luis) ---" in session.transcript
     assert session.unused_answers == []
@@ -234,7 +240,7 @@ def test_my_profile_shows_the_loyalty_summary(run_app: RunApp, add_profile: AddP
     ana.earn_points(40)
     users_repo.save(ana)
 
-    session = run_app(["2", "1", "1", "", "0"])
+    session = run_app([*login(1), "1", "", "0"])
 
     assert "Name: Ana Test" in session.transcript
     assert "City: Madrid, Spain" in session.transcript
@@ -248,7 +254,7 @@ def test_my_profile_shows_the_loyalty_summary(run_app: RunApp, add_profile: AddP
 
 def test_my_profile_says_when_english_is_missing(run_app: RunApp, add_profile: AddProfile) -> None:
     add_profile("Ana", languages=["es"])
-    assert "English: no" in run_app(["2", "1", "1", "", "0"]).transcript
+    assert "English: no" in run_app([*login(1), "1", "", "0"]).transcript
 
 
 def test_my_profile_says_when_the_host_requirements_are_met(run_app: RunApp, add_profile: AddProfile, users_repo: UserRepository) -> None:
@@ -256,7 +262,7 @@ def test_my_profile_says_when_the_host_requirements_are_met(run_app: RunApp, add
     for _ in range(5):
         ana.record_purchase("40.00")
     users_repo.save(ana)
-    session = run_app(["2", "1", "1", "", "0"])
+    session = run_app([*login(1), "1", "", "0"])
     assert "You meet the requirements to become a host" in session.transcript
 
 
@@ -264,18 +270,18 @@ def test_my_profile_says_when_the_host_requirements_are_met(run_app: RunApp, add
 
 def test_the_catalogue_lists_the_cities_and_their_activities(run_app: RunApp, add_profile: AddProfile) -> None:
     add_profile("Ana")
-    session = run_app(["2", "1", "2", "1", "", "0"])
+    session = run_app([*login(1), "2", "1", "", "0"])
     assert "1. La Valleta" in session.transcript
     assert "2. Lisbon" in session.transcript
     assert "3. Rome" in session.transcript
-    assert "2027-03-13 19:30 | Sunset Bar Hop (pub crawl) | 22.00 EUR" in session.transcript
+    assert "2027-03-13 19:30 | Sunset Bar Hop (pub crawl, 18+) | 22.00 EUR" in session.transcript
     assert "2027-03-14 10:00 | Historic Walk (guided tour) | 10.00 EUR" in session.transcript
     assert session.unused_answers == []
 
 
 def test_leaving_the_catalogue_without_choosing_a_city(run_app: RunApp, add_profile: AddProfile) -> None:
     add_profile("Ana")
-    assert run_app(["2", "1", "2", "0", "0"]).unused_answers == []
+    assert run_app([*login(1), "2", "0", "0"]).unused_answers == []
 
 
 # --- planning a trip ------------------------------------------------------
@@ -313,7 +319,7 @@ def test_a_whole_trip_is_planned_and_purchased(run_app: RunApp, add_profile: Add
 
 def test_the_trip_is_saved_after_every_change(run_app: RunApp, add_profile: AddProfile, trips_repo: TripRepository) -> None:
     add_profile("Ana")
-    run_app(["2", "1", "3", "1", "2027-03-12", "2027-03-16", "1", "1", "0", "0"])  # plan, add one activity, leave
+    run_app([*login(1), "3", "1", "2027-03-12", "2027-03-16", "1", "1", "0", "0"])  # plan, add one activity, leave
     (trip_id,) = trips_repo.list_ids()
     assert [a.name for a in trips_repo.load(trip_id).activities] == ["Sunset Bar Hop"]
 
@@ -321,7 +327,7 @@ def test_the_trip_is_saved_after_every_change(run_app: RunApp, add_profile: AddP
 def test_the_dates_are_checked_and_asked_again(run_app: RunApp, add_profile: AddProfile, trips_repo: TripRepository) -> None:
     add_profile("Ana")
     session = run_app([
-        "2", "1", "3", "1",
+        *login(1), "3", "1",
         "2020-01-01", "2020-01-05",  # in the past
         "2027-03-16", "2027-03-12",  # the end before the start
         "next week", "2027-03-16",  # not a date
@@ -338,13 +344,13 @@ def test_the_dates_are_checked_and_asked_again(run_app: RunApp, add_profile: Add
 
 def test_planning_can_be_cancelled_at_the_destination(run_app: RunApp, add_profile: AddProfile, trips_repo: TripRepository) -> None:
     add_profile("Ana")
-    assert run_app(["2", "1", "3", "0", "0"]).unused_answers == []
+    assert run_app([*login(1), "3", "0", "0"]).unused_answers == []
     assert trips_repo.list_ids() == []
 
 
 def test_a_trip_can_start_on_the_day_of_the_session(run_app: RunApp, add_profile: AddProfile, trips_repo: TripRepository) -> None:
     add_profile("Ana")
-    run_app(["2", "1", "3", "1", "2026-11-30", "2026-12-01", "0", "0"])
+    run_app([*login(1), "3", "1", "2026-11-30", "2026-12-01", "0", "0"])
     assert len(trips_repo.list_ids()) == 1
 
 
@@ -352,22 +358,22 @@ def test_a_trip_can_start_on_the_day_of_the_session(run_app: RunApp, add_profile
 
 def plan_trip(*actions: str) -> list:
     """Choose profile 1, plan a trip to La Valleta from 12 to 16 March, do the actions, then leave."""
-    return ["2", "1", "3", "1", "2027-03-12", "2027-03-16", *actions, "0", "0"]
+    return [*login(1), "3", "1", "2027-03-12", "2027-03-16", *actions, "0", "0"]
 
 
 def test_only_activities_that_fit_the_dates_are_offered_and_added_ones_disappear(run_app: RunApp, add_profile: AddProfile) -> None:
     add_profile("Ana")
-    session = run_app(["2", "1", "3", "1", "2027-03-14", "2027-03-14", "1", "1", "1", "0", "0", "0"])
+    session = run_app([*login(1), "3", "1", "2027-03-14", "2027-03-14", "1", "1", "1", "0", "0", "0"])
     # On the 14th there are two activities: after adding one, only the other is offered
     assert "1. 2027-03-14 10:00 | Historic Walk (guided tour) | 10.00 EUR" in session.transcript
-    assert "2. 2027-03-14 21:00 | Drinkers Night (pub crawl) | 25.90 EUR" in session.transcript
+    assert "2. 2027-03-14 21:00 | Drinkers Night (pub crawl, 18+) | 25.90 EUR" in session.transcript
     assert "Sunset Bar Hop" not in session.transcript
     assert session.unused_answers == []
 
 
 def test_when_nothing_is_left_to_add_it_says_so(run_app: RunApp, add_profile: AddProfile) -> None:
     add_profile("Ana")
-    session = run_app(["2", "1", "3", "1", "2028-01-01", "2028-01-02", "1", "0", "0"])
+    session = run_app([*login(1), "3", "1", "2028-01-01", "2028-01-02", "1", "0", "0"])
     assert "There are no more catalogue activities in this city for these dates." in session.transcript
     assert session.unused_answers == []
 
@@ -443,7 +449,7 @@ def test_a_trip_without_activities_is_stopped_before_asking_for_the_payment(run_
 
 def test_a_cheap_trip_is_purchased_but_gives_no_points(run_app: RunApp, add_profile: AddProfile, users_repo: UserRepository) -> None:
     ana: User = add_profile("Ana")
-    session = run_app(["2", "1", "3", "1", "2027-03-14", "2027-03-14", "1", "1", "5", "y", "", "0"])  # Historic Walk, 10.00
+    session = run_app([*login(1), "3", "1", "2027-03-14", "2027-03-14", "1", "1", "5", "y", "", "0"])  # Historic Walk, 10.00
     assert "Price per person: 10.00 EUR | Total for 1 person: 10.00 EUR" in session.transcript
     assert "Trip purchased. Paid: 10.00 EUR. Travel points earned: 0." in session.transcript
     assert "(Trips under 25.00 EUR do not earn points.)" in session.transcript
@@ -458,7 +464,7 @@ def test_a_purchased_trip_cannot_be_changed_from_my_trips(run_app: RunApp, add_p
     walk_trip.mark_purchased("10.00")
     trips_repo.save(walk_trip)
 
-    session = run_app(["2", "1", "4", "1", "", "0", "0"])
+    session = run_app([*login(1), "4", "1", "", "0", "0"])
 
     assert "La Valleta | 2027-03-12 to 2027-03-16 | purchased | owner" in session.transcript
     assert "Amount paid: 10.00 EUR" in session.transcript
@@ -471,7 +477,7 @@ def test_a_purchased_trip_cannot_be_changed_from_my_trips(run_app: RunApp, add_p
 
 def test_a_user_without_trips_is_told_so(run_app: RunApp, add_profile: AddProfile) -> None:
     add_profile("Ana")
-    session = run_app(["2", "1", "4", "0"])
+    session = run_app([*login(1), "4", "0"])
     assert "You have no trips yet. Plan one from the main menu." in session.transcript
     assert session.unused_answers == []
 
@@ -483,7 +489,7 @@ def test_a_participant_who_is_not_the_owner_can_edit_a_draft_but_not_purchase_it
     luis: User = add_profile("Luis")
     trips_repo.save(Trip(ana.user_id, "La Valleta", START, END, [], [luis.user_id], trip_id="shared"))
 
-    session = run_app(["2", "2", "4", "1", "1", "1", "0", "0", "0"])  # Luis: my trips, open it, add an activity
+    session = run_app([*login(2), "4", "1", "1", "1", "0", "0", "0"])  # Luis: my trips, open it, add an activity
 
     assert "La Valleta | 2027-03-12 to 2027-03-16 | draft\n" in session.transcript  # no "owner" label for Luis
     assert "Purchase this trip" not in session.transcript
@@ -495,7 +501,7 @@ def test_the_trips_of_other_people_are_not_listed(run_app: RunApp, add_profile: 
     add_profile("Ana")
     luis: User = add_profile("Luis")
     trips_repo.save(Trip(luis.user_id, "Rome", START, END, [], trip_id="luis-trip"))
-    session = run_app(["2", "1", "4", "0"])
+    session = run_app([*login(1), "4", "0"])
     assert "You have no trips yet." in session.transcript
 
 
@@ -509,7 +515,7 @@ def test_a_damaged_trip_file_is_reported_but_the_other_trips_are_listed(
         json.dumps({"id_number": 1, "destination": "Rome", "activities": []}), encoding="utf-8"
     )
 
-    session = run_app(["2", "1", "4", "0", "0"])
+    session = run_app([*login(1), "4", "0", "0"])
 
     assert "Warning: 2 saved trip file(s) could not be read and are not listed." in session.transcript
     assert "1. Rome | 2027-03-12 to 2027-03-16 | draft | owner" in session.transcript
@@ -520,7 +526,7 @@ def test_a_trip_shows_the_names_of_its_participants_and_not_their_ids(run_app: R
     luis: User = add_profile("Luis")
     trips_repo.save(Trip(ana.user_id, "Rome", START, END, [], [luis.user_id], trip_id="t"))
 
-    session = run_app(["2", "1", "4", "1", "0", "0", "0"])
+    session = run_app([*login(1), "4", "1", "0", "0", "0"])
 
     assert "Owner: Ana Test" in session.transcript
     assert "Participants: Ana Test, Luis Test" in session.transcript
@@ -558,7 +564,7 @@ def test_an_error_from_the_rules_is_shown_and_the_session_goes_on(
 
     monkeypatch.setattr(cli.app, "purchase_and_save", rejected)
 
-    session = run_app(["2", "1", "3", "1", "2027-03-14", "2027-03-14", "1", "1", "5", "yes", "0", "0"])
+    session = run_app([*login(1), "3", "1", "2027-03-14", "2027-03-14", "1", "1", "5", "yes", "0", "0"])
 
     assert "Error: Trip t is already purchased and cannot be changed (purchase it again)." in session.transcript
     assert "--- Main menu (Ana) ---" in session.transcript.split("Error:")[1]  # the application is still running
@@ -575,7 +581,177 @@ def test_an_error_in_a_main_menu_action_is_shown_and_the_main_menu_returns(
 
     monkeypatch.setattr(cli.app, "find_trips_of", unreadable)
 
-    session = run_app(["2", "1", "4", "0"])
+    session = run_app([*login(1), "4", "0"])
 
     assert "Error: the trips could not be read" in session.transcript
     assert session.unused_answers == []
+
+
+# --- passwords ------------------------------------------------------------
+
+def test_a_wrong_password_is_rejected_and_the_right_one_is_accepted(run_app: RunApp, add_profile: AddProfile) -> None:
+    add_profile("Ana")
+    session = run_app(["2", "1", "wrong-pass-1", PASSWORD, "0"])
+    assert "Wrong password. You have 2 more attempt(s)." in session.transcript
+    assert "Welcome back, Ana!" in session.transcript
+    assert session.unused_answers == []
+
+
+def test_after_too_many_wrong_passwords_the_start_screen_comes_back(run_app: RunApp, add_profile: AddProfile) -> None:
+    add_profile("Ana")
+    session = run_app(["2", "1", "bad-1", "bad-2", "bad-3", "0"])  # the right password is never typed
+
+    assert "Wrong password. You have 2 more attempt(s)." in session.transcript
+    assert "Wrong password. You have 1 more attempt(s)." in session.transcript
+    assert count(session.transcript, "Wrong password.") == 3  # exactly three attempts, no more and no fewer
+    assert "Please type a number" not in session.transcript  # no password was taken as a menu answer
+    assert "Too many wrong passwords. Back to the start screen." in session.transcript
+    assert "Welcome back" not in session.transcript
+    assert "Main menu" not in session.transcript
+    assert session.unused_answers == []
+
+
+def test_each_profile_has_its_own_password(run_app: RunApp, add_profile: AddProfile) -> None:
+    add_profile("Ana", password="ana-secret-1")
+    add_profile("Luis", password="luis-secret-1")
+    session = run_app(["2", "2", "ana-secret-1", "luis-secret-1", "0"])  # Ana's password does not open Luis
+    assert "Wrong password. You have 2 more attempt(s)." in session.transcript
+    assert "Welcome back, Luis!" in session.transcript
+
+
+def test_the_password_is_asked_again_every_time_a_profile_is_chosen(run_app: RunApp, add_profile: AddProfile) -> None:
+    add_profile("Ana")
+    session = run_app([*login(1), "5", *login(1), "0"])
+    assert count(session.transcript, "Password: ") == 2
+
+
+def test_what_is_typed_as_a_password_is_never_shown(run_app: RunApp, add_profile: AddProfile) -> None:
+    add_profile("Ana", password="very-private-9")
+    session = run_app(CREATE_ANA[:-2] + ["another-private-1", "another-private-1", "5", "2", "1", "very-private-9", "0"])
+    assert "very-private-9" not in session.transcript
+    assert "another-private-1" not in session.transcript
+    assert "Password: <hidden>" in session.transcript
+
+
+def test_the_password_of_a_new_profile_is_saved_as_a_hash(run_app: RunApp, users_repo: UserRepository) -> None:
+    run_app(CREATE_ANA + ["0"])
+    (ana,) = users_repo.load_all()[0]
+    assert ana.check_password(PASSWORD)
+    saved: str = (Path(users_repo.directory) / f"{ana.user_id}.json").read_text(encoding="utf-8")
+    assert PASSWORD not in saved
+    assert '"algorithm": "scrypt"' in saved
+
+
+def test_the_password_chosen_while_creating_a_profile_is_the_one_that_is_saved(run_app: RunApp, users_repo: UserRepository) -> None:
+    run_app(["1", "Ana", "Lopez", "2000-03-10", "Murcia", "Spain", "es", "a-different-secret-7", "a-different-secret-7", "0"])
+    (ana,) = users_repo.load_all()[0]
+    assert ana.check_password("a-different-secret-7")
+    assert not ana.check_password(PASSWORD)
+
+
+def test_a_problem_with_the_first_password_of_an_old_profile_is_explained_and_the_profile_stays_closed(
+    run_app: RunApp, add_profile: AddProfile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_profile("Eva", password=None)
+
+    def refused(*arguments: object) -> None:
+        raise PasswordAlreadySetError("eva")
+
+    monkeypatch.setattr(cli.app, "set_first_password", refused)
+
+    session = run_app(["2", "1", "new-pass-99", "new-pass-99", "0"])
+
+    assert "Error: User 'eva' already has a password." in session.transcript
+    assert "Main menu" not in session.transcript
+    assert session.unused_answers == []
+
+
+def test_a_profile_from_before_passwords_must_get_one_before_it_can_be_used(
+    run_app: RunApp, add_profile: AddProfile, users_repo: UserRepository
+) -> None:
+    old: User = add_profile("Eva", password=None)
+
+    session = run_app([
+        "2", "1",
+        "short", "short",  # a password that is too short
+        "new-pass-99", "new-pass-99",
+        "0",
+    ])
+
+    assert "This profile has no password yet. Choose one to protect it." in session.transcript
+    assert "Error: Password: it must have at least 8 characters." in session.transcript
+    assert "Password saved." in session.transcript
+    assert "Welcome back, Eva!" in session.transcript
+    assert users_repo.load(old.user_id).check_password("new-pass-99")
+    assert session.unused_answers == []
+
+
+def test_a_profile_from_before_passwords_is_not_opened_if_the_new_password_is_never_set(
+    run_app: RunApp, add_profile: AddProfile, users_repo: UserRepository
+) -> None:
+    old: User = add_profile("Eva", password=None)
+    session = run_app(["2", "1", "new-pass-99"])  # the input ends before the password is repeated
+    assert "Main menu" not in session.transcript
+    assert not users_repo.load(old.user_id).has_password
+
+
+def test_the_input_can_end_while_asking_for_a_password(run_app: RunApp, add_profile: AddProfile) -> None:
+    add_profile("Ana")
+    session = run_app(["2", "1"])
+    assert "There is no more input. Goodbye." in session.transcript
+
+
+# --- pub crawls are for adults ----------------------------------------------
+
+def test_the_pub_crawls_are_marked_as_for_adults_in_every_list(run_app: RunApp, add_profile: AddProfile) -> None:
+    add_profile("Ana")
+    session = run_app([*login(1), "2", "1", "", "0"])
+    assert "Sunset Bar Hop (pub crawl, 18+)" in session.transcript
+    assert "(guided tour)" in session.transcript  # the tours have no limit
+
+
+def test_a_pub_crawl_cannot_be_added_when_a_participant_is_a_minor(
+    run_app: RunApp, add_profile: AddProfile, trips_repo: TripRepository
+) -> None:
+    add_profile("Ana")
+    add_profile("Pablo", birth_date=date(2012, 6, 1))  # 14 years old
+    # Plan a trip, add Pablo (the only candidate), and try the first activity of the list: the Sunset Bar Hop, a pub crawl
+    session = run_app(plan_trip("3", "1", "1", "1"))
+
+    assert "Error: Pablo Test will be 14 on the day of 'Sunset Bar Hop', and it is only for people aged 18 or over." in session.transcript
+    (trip_id,) = trips_repo.list_ids()
+    assert trips_repo.load(trip_id).activities == []  # the pub crawl was not added
+
+
+def test_a_minor_cannot_be_added_to_a_trip_that_has_a_pub_crawl(
+    run_app: RunApp, add_profile: AddProfile, trips_repo: TripRepository
+) -> None:
+    ana: User = add_profile("Ana")
+    add_profile("Pablo", birth_date=date(2012, 6, 1))
+    session = run_app(plan_trip("1", "1", "3", "1"))  # add the Sunset Bar Hop, then try to add Pablo
+
+    assert "Error: Pablo Test will be 14 on the day of 'Sunset Bar Hop'" in session.transcript
+    (trip_id,) = trips_repo.list_ids()
+    assert trips_repo.load(trip_id).participant_ids == [ana.user_id]
+
+
+def test_a_minor_can_be_added_to_a_trip_with_only_guided_tours(
+    run_app: RunApp, add_profile: AddProfile, trips_repo: TripRepository
+) -> None:
+    ana: User = add_profile("Ana")
+    pablo: User = add_profile("Pablo", birth_date=date(2012, 6, 1))
+    session = run_app(plan_trip("1", "2", "3", "1"))  # add the Historic Walk (second of the list), then Pablo
+    assert "Added: Pablo Test." in session.transcript
+    (trip_id,) = trips_repo.list_ids()
+    assert trips_repo.load(trip_id).participant_ids == [ana.user_id, pablo.user_id]
+
+
+def test_someone_who_turns_18_before_the_activity_can_join_it(
+    run_app: RunApp, add_profile: AddProfile, trips_repo: TripRepository
+) -> None:
+    add_profile("Ana")
+    pablo: User = add_profile("Pablo", birth_date=date(2009, 3, 13))  # 17 today, and 18 on the day of the pub crawl (13 March 2027)
+    session = run_app(plan_trip("3", "1", "1", "1"))  # add Pablo, then the Sunset Bar Hop of 13 March at 19:30
+    assert "Added: Sunset Bar Hop." in session.transcript
+    (trip_id,) = trips_repo.list_ids()
+    assert pablo.user_id in trips_repo.load(trip_id).participant_ids

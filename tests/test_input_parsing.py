@@ -10,6 +10,7 @@ from services.input_parsing import (
     parse_birth_date,
     parse_iso_date,
     parse_languages,
+    parse_new_password,
     parse_trip_start,
 )
 
@@ -87,3 +88,23 @@ def test_at_least_one_language_is_needed(empty: str) -> None:
     with pytest.raises(InvalidInputError) as error:
         parse_languages(empty)
     assert error.value.field == "Languages"
+
+
+# --- passwords ------------------------------------------------------------
+
+def test_a_password_typed_twice_the_same_is_accepted_untouched() -> None:
+    assert parse_new_password("  pass 1234 ", "  pass 1234 ") == "  pass 1234 "
+
+
+def test_two_different_passwords_are_rejected() -> None:
+    with pytest.raises(InvalidInputError) as error:
+        parse_new_password("pass-1234", "pass-1235")
+    assert error.value.field == "Password"
+    assert "not the same" in error.value.reason
+
+
+@pytest.mark.parametrize("bad", ["", "short", "        "])
+def test_a_password_that_breaks_the_rules_is_rejected_before_comparing(bad: str) -> None:
+    with pytest.raises(InvalidInputError) as error:
+        parse_new_password(bad, bad)
+    assert error.value.field == "Password"

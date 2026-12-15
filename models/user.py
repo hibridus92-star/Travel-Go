@@ -6,7 +6,6 @@ import os
 from datetime import date
 from decimal import Decimal
 
-import config
 from exceptions.errors import (
     InsufficientPointsError,
     InvalidPointsAmountError,
@@ -18,6 +17,7 @@ from exceptions.errors import (
 )
 from models.identifiers import is_safe_id, new_id
 from models.money import parse_price
+from models.password import PasswordHash
 
 USERS_DIR: str = os.path.join("data", "users")
 
@@ -27,17 +27,6 @@ def _user_path(user_id: str, directory: str) -> str:
     if not is_safe_id(user_id):
         raise InvalidUserIdError(user_id)
     return os.path.join(directory, f"{user_id}.json")
-
-
-def _birthday_in(birth_date: date, year: int) -> date:
-    """The day a birthday is celebrated in a year.
-
-    Someone born on 29 February celebrates on 28 February in the years that are not leap years.
-    """
-    try:
-        return birth_date.replace(year=year)
-    except ValueError:  # 29 February in a year without 29 February
-        return date(year, 2, 28)
 
 
 def _read_count(data: dict, field: str) -> int:
@@ -51,7 +40,7 @@ def _read_count(data: dict, field: str) -> int:
 class User:
     def __init__(self, name: str, surname: str, birth_date: date, city: str,
                  country: str, languages: list[str], user_id: str | None = None,
-                 registered_on: date | None = None) -> None:
+                 registered_on: date | None = None, password: str | None = None) -> None:
         self.name: str = name
         self.surname: str = surname
         self.birth_date: date = birth_date
@@ -71,13 +60,28 @@ class User:
         self._travel_points: int = 0
         self._trips_purchased: int = 0
         self._total_paid: Decimal = Decimal("0.00")
-        self._last_birthday_award_year: int | None = None
         self.guide_profile: object | None = None
+
+        # Only a hash of the password is kept. A user without one comes from an older file.
+        self._password: PasswordHash | None = None if password is None else PasswordHash.create(password)
 
     @property
     def user_id(self) -> str:
         """Return the user's unique ID (read-only)."""
         return self._user_id
+
+    @property
+    def has_password(self) -> bool:
+        """True if the user is protected by a password."""
+        return self._password is not None
+
+    def set_password(self, password: str) -> None:
+        """Protect the user with a new password. The rules are checked before anything changes."""
+        self._password = PasswordHash.create(password)
+
+    def check_password(self, password: str) -> bool:
+        """True if the password is the one of the user. A user without a password never matches."""
+        return self._password is not None and self._password.matches(password)
 
     @property
     def registered_on(self) -> date:
@@ -86,11 +90,17 @@ class User:
 
     @property
     def age(self) -> int:
-        """Calculate the age, subtracting one year if the birthday has not occurred yet."""
-        today: date = date.today()
-        age: int = today.year - self.birth_date.year
+        """Return the age today (read-only)."""
+        return self.age_on(date.today())
 
-        if (today.month, today.day) < (self.birth_date.month, self.birth_date.day):
+    def age_on(self, day: date) -> int:
+        """Calculate the age on a given day, subtracting one year if the birthday has not occurred yet.
+
+        Someone born on 29 February turns a year older on 1 March in the years without a 29 February.
+        """
+        age: int = day.year - self.birth_date.year
+
+        if (day.month, day.day) < (self.birth_date.month, self.birth_date.day):
             age -= 1
 
         return age
@@ -110,39 +120,12 @@ class User:
         """Return the total amount the user has paid for trips (read-only)."""
         return self._total_paid
 
-    @property
-    def last_birthday_award_year(self) -> int | None:
-        """Return the year of the last birthday that gave points, or None (read-only)."""
-        return self._last_birthday_award_year
-
     def record_purchase(self, amount_paid: Decimal | int | str) -> None:
         """Count a purchased trip and add the amount actually paid to the total."""
         amount: Decimal = parse_price(amount_paid)  # validate before changing anything
 
         self._trips_purchased += 1
         self._total_paid += amount
-
-    def award_birthday_points(self, today: date) -> int:
-        """Give the birthday points if a birthday has passed since the last award.
-
-        Meant to be called when the user logs in. A birthday gives points only if it is after
-        the registration day, and at most once: if several birthdays passed without logging in,
-        one award is given for the latest and the missed ones are lost. Returns the points
-        given, which is 0 when there is nothing to award.
-        """
-        birthday: date = _birthday_in(self.birth_date, today.year)
-        if birthday > today:  # this year's birthday has not come yet, so the latest one was last year
-            birthday = _birthday_in(self.birth_date, today.year - 1)
-
-        already_awarded: bool = (
-            self._last_birthday_award_year is not None and birthday.year <= self._last_birthday_award_year
-        )
-        if birthday <= self._registered_on or already_awarded:
-            return 0
-
-        self.earn_points(config.POINTS_PER_BIRTHDAY)
-        self._last_birthday_award_year = birthday.year
-        return config.POINTS_PER_BIRTHDAY
 
     def earn_points(self, amount: int) -> None:
         """Add travel points to the user's balance."""
@@ -175,7 +158,7 @@ class User:
             'registered_on': self.registered_on.isoformat(),
             'trips_purchased': self.trips_purchased,
             'total_paid': str(self.total_paid),
-            'last_birthday_award_year': self.last_birthday_award_year,
+            'password': None if self._password is None else self._password.to_dict(),
         }
 
     @classmethod
@@ -199,9 +182,14 @@ class User:
             total_paid: Decimal = parse_price(data.get('total_paid', "0.00"))
         except InvalidPriceError:
             raise InvalidUserFileError('total_paid', f"{data['total_paid']!r} is not an amount of money") from None
-        award_year: object = data.get('last_birthday_award_year')
-        if award_year is not None and (isinstance(award_year, bool) or not isinstance(award_year, int)):
-            raise InvalidUserFileError('last_birthday_award_year', f"{award_year!r} is not a year")
+
+        saved_password: object = data.get('password')
+        password_hash: PasswordHash | None = None
+        if saved_password is not None:
+            try:
+                password_hash = PasswordHash.from_dict(saved_password)  # type: ignore[arg-type]
+            except (KeyError, TypeError, ValueError) as error:
+                raise InvalidUserFileError('password', f"it is not a valid password hash ({error})") from None
 
         user: User = cls(
             name=data['name'],
@@ -218,7 +206,7 @@ class User:
         user._travel_points = balance
         user._trips_purchased = trips_purchased
         user._total_paid = total_paid
-        user._last_birthday_award_year = award_year  # type: ignore[assignment]
+        user._password = password_hash
 
         return user
 

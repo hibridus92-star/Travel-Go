@@ -38,7 +38,7 @@ Existing loyalty schemes, such as Booking.com's Genius programme, reward users i
 
 ## How the loyalty system works
 
-1. **Earn points.** Users earn points when they buy a trip (that is, its set of activities) and on their birthday. Hosts also earn points from the tips given for the activities they host.
+1. **Earn points.** Users earn points when they buy a trip (that is, its set of activities). Points cannot be earned in any other way, so every point comes from a real purchase.
 2. **Spend points.** Points are exchanged for discounts when buying a trip.
 3. **Share.** A user can turn part of their points into a voucher and give it to a new user to invite them to the platform. The voucher can be used only once and expires after a short time. Points that go unused in an expired voucher are lost.
 4. **Become a host.** A user who has bought a minimum number of trips and spent a minimum amount on them can become a host for their own city, as long as English is among the languages they speak. Hosts get extra discounts and other benefits.
@@ -58,6 +58,7 @@ The current codebase models trips, activities and users:
 - A catalogue of activities (`catalog/activities.json`) that can be browsed by city
 - Custom exceptions for invalid data
 - A console application to create profiles, plan trips from the catalogue, add participants, purchase them with a simulated payment and see the loyalty summary
+- Profiles protected by a password (only a salted hash is saved) and an age limit of 18 for pub crawls
 - Automated tests with `pytest`
 
 ## Roadmap
@@ -71,10 +72,13 @@ The current codebase models trips, activities and users:
 - [x] Activity catalogue and trip repositories
 - [x] Trip purchase and points
 - [x] Console interface with loyalty dashboard (first usable version)
+- [x] Passwords and an age limit for pub crawls
 - [ ] Discounts and vouchers for new users
-- [ ] Host profiles and tips
+- [ ] Host profiles, events and tips
 - [ ] Activity recommendations
 - [ ] Graphical interface (to be evaluated)
+- [ ] Trip cancellation
+- [ ] Catalogue of five cities, with the platform's guides
 
 ## Documentation
 
@@ -90,6 +94,8 @@ python travel_and_go.py
 ```
 
 Profiles and trips are saved as JSON files in the `data/` folder, which Git ignores.
+
+Run it in a real terminal: the password is hidden while it is typed.
 
 ## Running the tests
 
