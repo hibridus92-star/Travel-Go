@@ -95,7 +95,7 @@ python travel_and_go.py
 
 Profiles and trips are saved as JSON files in the `data/` folder, which Git ignores.
 
-Run it in a real terminal: the password is hidden while it is typed.
+Run it in a real terminal: the password is hidden while it is typed.git switch -c feature/discounts-and-vouchers
 
 ## Running the tests
 

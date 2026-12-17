@@ -29,3 +29,30 @@ MAX_LOGIN_ATTEMPTS: int = 3
 
 # The age needed to take part in a pub crawl, counted on the day of the activity.
 PUBCRAWL_MIN_AGE: int = 18
+
+# What one travel point is worth when it is used to pay for a trip.
+POINT_VALUE: Decimal = Decimal("0.05")
+
+# The most that points and a voucher can take off the price of one trip, as a percentage of that price.
+MAX_DISCOUNT_PERCENT: int = 10
+
+# Points the owner earns for each trip purchased...
+POINTS_PER_TRIP: int = 40
+
+# ...as long as the trip costs at least this much before any discount.
+MIN_TRIP_PRICE_FOR_POINTS: Decimal = Decimal("25.00")
+
+# Points a user earns on their birthday.
+POINTS_PER_BIRTHDAY: int = 20
+
+# What a user needs to become a host (the city and the host profile come in a later step).
+HOST_MIN_TRIPS: int = 5
+HOST_MIN_TOTAL_PAID: Decimal = Decimal("200.00")
+HOST_LANGUAGE: str = "en"
+
+# A voucher is made of this many points (100 points are worth 5.00 EUR) and can be used for a week.
+VOUCHER_POINTS: int = 100
+VOUCHER_VALID_DAYS: int = 7
+
+# A user is "new", and can use a voucher, with no purchases and at most this many days after registering.
+NEW_USER_MAX_DAYS: int = 30
