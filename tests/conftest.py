@@ -11,6 +11,7 @@ from models.trip import Trip
 from repositories.activity_catalog import ActivityCatalog
 from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
+from repositories.voucher_repository import VoucherRepository
 
 SHIPPED_CATALOG: Path = Path(__file__).resolve().parent.parent / "catalog" / "activities.json"
 
@@ -50,6 +51,11 @@ def users_repo(tmp_path: Path) -> UserRepository:
 @pytest.fixture
 def trips_repo(tmp_path: Path) -> TripRepository:
     return TripRepository(str(tmp_path / "trips"))
+
+
+@pytest.fixture
+def vouchers_repo(tmp_path: Path) -> VoucherRepository:
+    return VoucherRepository(str(tmp_path / "vouchers"))
 
 
 @pytest.fixture
