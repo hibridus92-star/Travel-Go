@@ -25,6 +25,7 @@ from models.user import User
 from repositories.activity_catalog import ActivityCatalog
 from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
+from repositories.voucher_repository import VoucherRepository
 
 PASSWORD: str = "pass-1234"
 CREATE_ANA: list = ["1", "Ana", "Lopez", "2000-03-10", "Murcia", "Spain", "es, en", PASSWORD, PASSWORD]
@@ -73,7 +74,8 @@ def add_profile(users_repo: UserRepository) -> AddProfile:
 
 
 @pytest.fixture
-def run_app(users_repo: UserRepository, trips_repo: TripRepository, catalog: ActivityCatalog) -> RunApp:
+def run_app(users_repo: UserRepository, trips_repo: TripRepository, vouchers_repo: VoucherRepository,
+            catalog: ActivityCatalog) -> RunApp:
     """Run the application typing the given answers, and return what was shown on screen."""
     def run(answers: list, today: date = TODAY, custom_catalog: ActivityCatalog | None = None) -> Session:
         lines: list = []
@@ -95,7 +97,7 @@ def run_app(users_repo: UserRepository, trips_repo: TripRepository, catalog: Act
             return remaining.pop(0)
 
         app: App = App(Console(fake_input, lines.append, fake_secret), users_repo.directory, trips_repo,
-                       custom_catalog or catalog, today)
+                       vouchers_repo, custom_catalog or catalog, today)
         app.run()
         return Session("\n".join(lines), remaining)
     return run

@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import pytest
 
+import config
 from exceptions.errors import InvalidPriceError, InvalidUserFileError, UserStorageError
 from models.user import User
 
@@ -150,3 +151,31 @@ def test_user_file_errors_belong_to_the_storage_family() -> None:
     saved["trips_purchased"] = -1
     with pytest.raises(UserStorageError):
         User.from_dict(saved)
+
+
+# --- new users ------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    ("today", "expected"),
+    [
+        (date(2026, 1, 1), True),  # the day of registration
+        (date(2026, 1, 31), True),  # 30 days later: the last day
+        (date(2026, 2, 1), False),  # 31 days later
+        (date(2026, 12, 1), False),
+    ],
+)
+def test_a_user_is_new_for_thirty_days_after_registering(today: date, expected: bool) -> None:
+    assert make_user(registered_on=REGISTERED).is_new_user(today) is expected
+
+
+def test_a_purchase_ends_the_new_user_status_even_on_the_first_day() -> None:
+    user: User = make_user(registered_on=REGISTERED)
+    user.record_purchase("0.00")  # even a free trip counts as a purchase
+    assert not user.is_new_user(REGISTERED)
+
+
+def test_the_new_user_period_comes_from_the_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(config, "NEW_USER_MAX_DAYS", 5)
+    user: User = make_user(registered_on=REGISTERED)
+    assert user.is_new_user(date(2026, 1, 6))
+    assert not user.is_new_user(date(2026, 1, 7))

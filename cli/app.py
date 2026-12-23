@@ -27,6 +27,7 @@ from models.user import USERS_DIR, User
 from repositories.activity_catalog import ActivityCatalog
 from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
+from repositories.voucher_repository import VoucherRepository
 from services.age_check_service import add_activity_checked, add_participant_checked
 from services.input_parsing import (
     clean_text,
@@ -79,11 +80,12 @@ def _activity_line(activity: Activity) -> str:
 
 class App:
     def __init__(self, console: Console, users_directory: str, trips: TripRepository,
-                 catalog: ActivityCatalog, today: date) -> None:
+                 vouchers: VoucherRepository, catalog: ActivityCatalog, today: date) -> None:
         self._console: Console = console
         self._users_directory: str = users_directory
         self._users: UserRepository = UserRepository(users_directory)
         self._trips: TripRepository = trips
+        self._vouchers: VoucherRepository = vouchers
         self._catalog: ActivityCatalog = catalog
         self._today: date = today  # given from outside, so the application can be tested on any day
         self._user: User | None = None
@@ -427,7 +429,7 @@ class App:
         if answer.lower() not in ("y", "yes"):
             self._say("Purchase cancelled.")
             return
-        receipt: PurchaseReceipt = purchase_and_save(trip, user, self._trips, self._users)
+        receipt: PurchaseReceipt = purchase_and_save(trip, user, self._trips, self._users, self._vouchers, self._today)
         self._say(f"Trip purchased. Paid: {_money(receipt.amount_paid)}. Travel points earned: {receipt.points_earned}.")
         if receipt.points_earned == 0:
             self._say(f"(Trips under {_money(config.MIN_TRIP_PRICE_FOR_POINTS)} do not earn points.)")
@@ -441,7 +443,7 @@ def main() -> None:
     except FileNotFoundError:
         console.say("The activity catalogue was not found. Run the application from the project folder.")
         return
-    app: App = App(console, USERS_DIR, TripRepository(), catalog, date.today())
+    app: App = App(console, USERS_DIR, TripRepository(), VoucherRepository(), catalog, date.today())
     try:
         app.run()
     except KeyboardInterrupt:
