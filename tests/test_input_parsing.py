@@ -11,6 +11,7 @@ from services.input_parsing import (
     parse_iso_date,
     parse_languages,
     parse_new_password,
+    parse_points,
     parse_trip_start,
 )
 
@@ -65,6 +66,24 @@ def test_a_trip_can_start_today_but_not_in_the_past() -> None:
     with pytest.raises(InvalidInputError) as error:
         parse_trip_start("2026-11-29", TODAY)
     assert error.value.field == "Start date"
+
+
+# --- travel points ---------------------------------------------------------
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("0", 0), ("25", 25), ("  100  ", 100), ("0007", 7)],
+)
+def test_points_are_read_as_whole_non_negative_numbers(text: str, expected: int) -> None:
+    assert parse_points(text) == expected
+
+
+@pytest.mark.parametrize("bad", ["", "   ", "-1", "1.5", "1.0", "many", "10 points"])
+def test_points_that_are_not_whole_non_negative_numbers_are_rejected(bad: str) -> None:
+    with pytest.raises(InvalidInputError) as error:
+        parse_points(bad)
+    assert error.value.field == "Points"
+    assert "whole number" in error.value.reason
 
 
 # --- languages ------------------------------------------------------------

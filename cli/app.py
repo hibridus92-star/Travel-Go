@@ -14,16 +14,20 @@ from exceptions.errors import (
     ActivityError,
     AuthenticationError,
     CatalogError,
+    DiscountError,
     InvalidInputError,
     ParticipantError,
     PointsError,
     TripError,
     TripStorageError,
     UserStorageError,
+    VoucherError,
+    VoucherStorageError,
 )
 from models.activity import Activity, GuideTour, Pubcrawl
 from models.trip import Trip, TripStatus
 from models.user import USERS_DIR, User
+from models.voucher import Voucher
 from repositories.activity_catalog import ActivityCatalog
 from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
@@ -35,10 +39,12 @@ from services.input_parsing import (
     parse_iso_date,
     parse_languages,
     parse_new_password,
+    parse_points,
     parse_trip_start,
 )
 from services.profile_service import HostProgress, create_profile, host_progress, log_in, set_first_password
-from services.purchase_service import PurchaseReceipt, purchase_and_save
+from services.purchase_service import DiscountLimits, PurchaseReceipt, discount_limits, purchase_and_save
+from services.voucher_service import find_voucher, issue_voucher, vouchers_issued_by
 from services.trip_planning_service import (
     available_activities,
     candidate_participants,
@@ -50,8 +56,9 @@ from services.trip_service import participant_names
 
 # Errors that mean "that did not work, try something else", not "the program is broken"
 EXPECTED_ERRORS = (
-    ActivityError, AuthenticationError, CatalogError, InvalidInputError, ParticipantError,
-    PointsError, TripError, TripStorageError, UserStorageError,
+    ActivityError, AuthenticationError, CatalogError, DiscountError, InvalidInputError,
+    ParticipantError, PointsError, TripError, TripStorageError, UserStorageError,
+    VoucherError, VoucherStorageError,
 )
 
 
@@ -235,17 +242,60 @@ class App:
         while True:
             choice: int | None = self._menu(
                 f"Main menu ({user.name})",
-                ["My profile", "Browse the catalogue", "Plan a new trip", "My trips", "Switch profile"],
+                [
+                    "My profile", "Browse the catalogue", "Plan a new trip", "My trips",
+                    "Switch profile", "My vouchers",
+                ],
                 "Exit",
             )
             if choice is None:
                 return True
             if choice == 4:
                 return False
+            if choice == 5:
+                self._guarded(self._manage_vouchers)
+                continue
             actions: list[Callable[[], None]] = [
                 self._show_profile, self._browse_catalogue, self._plan_trip, self._my_trips,
             ]
             self._guarded(actions[choice])
+
+    def _manage_vouchers(self) -> None:
+        """Show the voucher options available to the signed-in user."""
+        choice: int | None = self._menu("My vouchers", ["View my vouchers", "Create a voucher"])
+        if choice is None:
+            return
+        if choice == 0:
+            self._show_my_vouchers()
+        else:
+            self._issue_voucher()
+
+    def _show_my_vouchers(self) -> None:
+        """List vouchers issued by the signed-in user, including their current status."""
+        user: User = self._current_user()
+        vouchers, unreadable = vouchers_issued_by(user.user_id, self._vouchers)
+        self._say()
+        self._say("--- My vouchers ---")
+        if unreadable:
+            self._say(f"Warning: {len(unreadable)} saved voucher file(s) could not be read.")
+        if not vouchers:
+            self._say("You have not issued any vouchers yet.")
+        else:
+            for voucher in vouchers:
+                status: str = voucher.status(self._today).value
+                self._say(
+                    f"{voucher.code} | {_money(voucher.value)} | "
+                    f"Expires: {voucher.expires_on} | Status: {status}"
+                )
+        self._wait()
+
+    def _issue_voucher(self) -> None:
+        """Turn the configured number of travel points into a voucher."""
+        user: User = self._current_user()
+        voucher = issue_voucher(user, self._today, self._vouchers, self._users)
+        self._say(f"Voucher created: {voucher.code}.")
+        self._say(f"Value: {_money(voucher.value)} | Valid until: {voucher.expires_on}.")
+        self._say(f"Travel points remaining: {user.travel_points}.")
 
     def _show_profile(self) -> None:
         user: User = self._current_user()
@@ -420,17 +470,71 @@ class App:
         self._say(f"Removed: {labels[removable[choice]]}.")
 
     def _purchase(self, trip: Trip) -> None:
+        """Offer the buyer the discounts they can use, then confirm and save the purchase."""
         user: User = self._current_user()
         if not trip.activities:
             self._say("Add at least one activity before purchasing the trip.")
             return
-        total: str = _money(trip.total_price())
-        answer: str = self._console.ask(f"Confirm the payment (simulated) of {total}? (yes/no): ")
+
+        voucher: Voucher | None = None
+        # A voucher can only be used by a new user. There is no reason to ask for a
+        # code when the repository contains no vouchers at all.
+        if user.is_new_user(self._today) and self._vouchers.list_codes():
+            typed_code: str = self._console.ask("Voucher code (press Enter to skip): ")
+            if typed_code.strip():
+                voucher = find_voucher(typed_code, self._vouchers)
+                voucher.check_redeemable_by(user.user_id, self._today)
+
+        # The service calculates the shared discount limit. The console only displays
+        # that result and collects a number; purchase_and_save remains the final authority.
+        limits: DiscountLimits = discount_limits(trip, user, voucher)
+        points_to_use: int = 0
+        if limits.usable_points > 0:
+            self._say(
+                f"You have {user.travel_points} travel points. "
+                f"You can use up to {limits.usable_points} on this trip."
+            )
+            while True:
+                typed_points: str = self._console.ask(
+                    f"Travel points to use (0 to {limits.usable_points}, Enter for 0): "
+                )
+                if not typed_points.strip():
+                    break
+                try:
+                    points_to_use = parse_points(typed_points)
+                except InvalidInputError as error:
+                    self._say(f"Error: {error}")
+                    continue
+                if points_to_use <= limits.usable_points:
+                    break
+                self._say(f"Error: you can use at most {limits.usable_points} points on this trip.")
+
+        points_discount = points_to_use * config.POINT_VALUE
+        amount_to_pay = limits.amount_to_pay(points_to_use)
+        self._say(f"Trip price: {_money(limits.price)}")
+        self._say(f"Voucher discount: {_money(limits.voucher_discount)}")
+        self._say(f"Points discount: {_money(points_discount)} ({points_to_use} points)")
+        self._say(f"Amount to pay: {_money(amount_to_pay)}")
+
+        answer: str = self._console.ask(
+            f"Confirm the payment (simulated) of {_money(amount_to_pay)}? (yes/no): "
+        )
         if answer.lower() not in ("y", "yes"):
             self._say("Purchase cancelled.")
             return
-        receipt: PurchaseReceipt = purchase_and_save(trip, user, self._trips, self._users, self._vouchers, self._today)
+
+        receipt: PurchaseReceipt = purchase_and_save(
+            trip, user, self._trips, self._users, self._vouchers,
+            self._today, points_to_use, voucher,
+        )
         self._say(f"Trip purchased. Paid: {_money(receipt.amount_paid)}. Travel points earned: {receipt.points_earned}.")
+        if voucher is not None and receipt.voucher_discount > 0:
+            self._say(f"Voucher redeemed: {voucher.code} ({_money(receipt.voucher_discount)} discount).")
+        if receipt.points_redeemed > 0:
+            self._say(
+                f"Travel points used: {receipt.points_redeemed} "
+                f"({_money(receipt.points_discount)} discount)."
+            )
         if receipt.points_earned == 0:
             self._say(f"(Trips under {_money(config.MIN_TRIP_PRICE_FOR_POINTS)} do not earn points.)")
 
