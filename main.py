@@ -17,6 +17,7 @@ from exceptions.errors import (
     ActivityNotInTripError,
     ActivityOutsideTripDatesError,
     DuplicateParticipantError,
+    DiscountLimitError,
     EmptyTripError,
     InsufficientPointsError,
     InvalidActivityNameError,
@@ -36,6 +37,8 @@ from exceptions.errors import (
     ParticipantNotFoundError,
     TripLockedError,
     TripNotFoundError,
+    VoucherExpiredError,
+    VoucherTooValuableError,
     UserNotFoundError,
     WrongPasswordError,
 )
@@ -47,7 +50,8 @@ from repositories.activity_catalog import ActivityCatalog
 from repositories.trip_repository import TRIPS_DIR, TripRepository
 from repositories.user_repository import UserRepository
 from services.profile_service import create_profile, log_in, set_first_password
-from services.purchase_service import purchase_trip
+from models.voucher import Voucher
+from services.purchase_service import discount_limits, purchase_trip
 from services.trip_service import describe_trip, participant_names
 
 DATA_DIR: str = "data"
@@ -58,6 +62,7 @@ TRIP_END: date = date(2027, 3, 16)
 MORNING: datetime = datetime(2027, 3, 14, 10, 0)
 NIGHT: datetime = datetime(2027, 3, 14, 21, 0)
 OWNER_ID: str = "ana-id"
+DEMO_TODAY: date = date(2026, 12, 3)  # the day of the demos that need to know it
 
 
 def demo_activities() -> None:
@@ -308,32 +313,32 @@ def demo_purchase() -> None:
 
     # 2. Only the owner can purchase
     try:
-        purchase_trip(trip, luis)
+        purchase_trip(trip, luis, DEMO_TODAY)
     except NotTripOwnerError as e:
         print("2:", e)
     print("   nothing changed:", trip.status.value, "|", luis.trips_purchased, "purchases")
 
     # 3. The purchase
-    receipt = purchase_trip(trip, ana)
+    receipt = purchase_trip(trip, ana, DEMO_TODAY)
     print("3:", receipt)
     print(f"   Ana now has {ana.trips_purchased} trip, {ana.total_paid} euros paid and {ana.travel_points} points")
     print("   trip:", trip.status.value, "| amount paid:", trip.amount_paid)
 
     # 4. Purchasing again is rejected and nothing is counted twice
     try:
-        purchase_trip(trip, ana)
+        purchase_trip(trip, ana, DEMO_TODAY)
     except TripLockedError as e:
         print("4:", e)
     print("   Ana still has", ana.trips_purchased, "trip and", ana.travel_points, "points")
 
     # 5. A trip below the minimum price counts as a purchase but gives no points
     cheap: Trip = Trip(ana.user_id, "La Valleta", TRIP_START, TRIP_END, [GuideTour("Cheap Walk", "La Valleta", "Square", "9.00", MORNING, False)])
-    receipt = purchase_trip(cheap, ana)
+    receipt = purchase_trip(cheap, ana, DEMO_TODAY)
     print(f"5: paid {receipt.amount_paid}, points earned: {receipt.points_earned} | Ana: {ana.trips_purchased} trips, {ana.travel_points} points")
 
     # 6. A trip with no activities cannot be purchased
     try:
-        purchase_trip(Trip(ana.user_id, "Rome", TRIP_START, TRIP_END, []), ana)
+        purchase_trip(Trip(ana.user_id, "Rome", TRIP_START, TRIP_END, []), ana, DEMO_TODAY)
     except EmptyTripError as e:
         print("6:", e)
 
@@ -380,6 +385,57 @@ def demo_passwords() -> None:
     except PasswordAlreadySetError as e:
         print("  ", e)
     shutil.rmtree(users.directory, ignore_errors=True)
+
+
+def demo_discounts() -> None:
+    """Discounts: points and a voucher take money off, up to a tenth of the price."""
+    print(f"A point is worth {config.POINT_VALUE} EUR and a purchase can be discounted by at most {config.MAX_DISCOUNT_PERCENT} %")
+
+    def trip_costing(price: str, owner: str) -> Trip:
+        return Trip(owner, "La Valleta", TRIP_START, TRIP_END, [GuideTour("Walk", "La Valleta", "Square", price, MORNING, False)])
+
+    ana: User = User("Ana", "Lopez", date(2000, 3, 10), "Murcia", "Spain", ["es"], user_id="ana", registered_on=date(2026, 1, 1))
+    ana.earn_points(500)
+
+    # 1. How much can be taken off a trip of 100.00
+    trip: Trip = trip_costing("100.00", "ana")
+    limits = discount_limits(trip, ana)
+    print(f"1: limit {limits.max_discount} EUR = {limits.limit_points} points | Ana has {ana.travel_points}, so she can use {limits.usable_points}")
+
+    # 2. One point over the limit is rejected, and nothing changes
+    try:
+        purchase_trip(trip, ana, DEMO_TODAY, points_to_use=limits.limit_points + 1)
+    except DiscountLimitError as e:
+        print("2:", e)
+    print("   nothing changed:", trip.status.value, "|", ana.travel_points, "points")
+
+    # 3. Using 150 points
+    receipt = purchase_trip(trip, ana, DEMO_TODAY, points_to_use=150)
+    print(f"3: 100.00 EUR - {receipt.points_discount} EUR of points = {receipt.amount_paid} EUR paid | Ana now has {ana.travel_points} points (150 used, {receipt.points_earned} earned)")
+    print("   the trip keeps the record:", trip.payment)
+
+    # 4. A voucher can only be used by a new user, and it counts towards the same limit
+    ben: User = User("Ben", "Gil", date(1995, 5, 5), "Madrid", "Spain", ["es", "en"], user_id="ben", registered_on=DEMO_TODAY)
+    voucher: Voucher = Voucher("K7M2Q9XA", "ana", config.VOUCHER_POINTS, DEMO_TODAY)
+    print(f"4: voucher {voucher.code}: {voucher.points} points = {voucher.value} EUR, valid until {voucher.expires_on} | Ben is a new user: {ben.is_new_user(DEMO_TODAY)}")
+    receipt = purchase_trip(trip_costing("100.00", "ben"), ben, DEMO_TODAY, voucher=voucher)
+    print(f"   Ben pays {receipt.amount_paid} EUR | voucher used by {voucher.redeemed_by} on {voucher.redeemed_on}")
+
+    # 5. A voucher worth more than the limit of the trip is rejected, and it stays valid
+    cheap: Voucher = Voucher("ZZZZ2222", "ana", config.VOUCHER_POINTS, DEMO_TODAY)
+    carl: User = User("Carl", "Ruiz", date(1999, 1, 1), "Lima", "Peru", ["es"], user_id="carl", registered_on=DEMO_TODAY)
+    try:
+        purchase_trip(trip_costing("40.00", "carl"), carl, DEMO_TODAY, voucher=cheap)
+    except VoucherTooValuableError as e:
+        print("5:", e)
+    print("   the voucher is still unused:", cheap.redeemed_by is None)
+
+    # 6. An expired voucher
+    old: Voucher = Voucher("OLDV3333", "ana", config.VOUCHER_POINTS, date(2026, 11, 1))
+    try:
+        purchase_trip(trip_costing("100.00", "carl"), carl, DEMO_TODAY, voucher=old)
+    except VoucherExpiredError as e:
+        print("6:", e)
 
 
 def demo_participants() -> None:
@@ -581,6 +637,7 @@ DEMOS: dict[str, Callable[[], None]] = {
     "trip-dates": demo_trip_dates,
     "trip-lifecycle": demo_trip_lifecycle,
     "purchase": demo_purchase,
+    "discounts": demo_discounts,
     "participants": demo_participants,
     "participant-persistence": demo_participant_persistence,
     "user-points": demo_user_points,

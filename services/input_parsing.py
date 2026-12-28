@@ -44,6 +44,18 @@ def parse_trip_start(text: str, today: date) -> date:
     return start
 
 
+def parse_points(text: str) -> int:
+    """Read a whole number of travel points, allowing zero but not negative values."""
+    cleaned: str = text.strip()
+    if not cleaned.isdecimal():
+        raise InvalidInputError("Points", "write a whole number of zero or more")
+    try:
+        return int(cleaned)
+    except ValueError:
+        # Also handle inputs that exceed Python's integer-string conversion limit.
+        raise InvalidInputError("Points", "write a whole number of zero or more") from None
+
+
 def parse_languages(text: str) -> list[str]:
     """Read languages separated by commas ('es, en') as lower-case codes without repeats."""
     languages: list[str] = []

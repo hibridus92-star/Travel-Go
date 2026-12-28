@@ -1,6 +1,7 @@
 """Custom exceptions for Travel&Go."""
 
 from datetime import date, datetime
+from decimal import Decimal
 
 
 class ActivityError(Exception):
@@ -314,3 +315,106 @@ class UnderageParticipantError(TripError):
         super().__init__(
             f"{user_name} will be {age} on the day of '{activity_name}', and it is only for people aged {min_age} or over."
         )
+
+
+class InconsistentPaymentError(TripError):
+    """Raised when the amount paid is not the price minus the discounts."""
+
+    def __init__(self, trip_id: str, expected: Decimal, amount_paid: Decimal) -> None:
+        self.trip_id: str = trip_id
+        self.expected: Decimal = expected
+        self.amount_paid: Decimal = amount_paid
+        super().__init__(f"Trip {trip_id!r} should cost {expected} after the discounts, but {amount_paid} was given.")
+
+
+class DiscountError(Exception):
+    """Base exception for discounts that cannot be applied."""
+
+
+class DiscountLimitError(DiscountError):
+    """Raised when a person asks for more points than the discount limit of the trip allows."""
+
+    def __init__(self, requested_points: int, max_points: int) -> None:
+        self.requested_points: int = requested_points
+        self.max_points: int = max_points
+        super().__init__(f"{requested_points} points is more than this trip allows: the most you can use is {max_points}.")
+
+
+class VoucherError(Exception):
+    """Base exception for vouchers that cannot be used."""
+
+
+class VoucherExpiredError(VoucherError):
+    """Raised when a voucher is used after its last valid day."""
+
+    def __init__(self, code: str, expired_on: date) -> None:
+        self.code: str = code
+        self.expired_on: date = expired_on
+        super().__init__(f"Voucher {code} expired on {expired_on}.")
+
+
+class VoucherAlreadyRedeemedError(VoucherError):
+    """Raised when a voucher that was already used is used again."""
+
+    def __init__(self, code: str) -> None:
+        self.code: str = code
+        super().__init__(f"Voucher {code} has already been used.")
+
+
+class OwnVoucherError(VoucherError):
+    """Raised when the person who issued a voucher tries to use it."""
+
+    def __init__(self, code: str) -> None:
+        self.code: str = code
+        super().__init__(f"Voucher {code} was issued by you. It is meant to invite someone new.")
+
+
+class NotANewUserError(VoucherError):
+    """Raised when someone who is not a new user tries to use a voucher."""
+
+    def __init__(self, user_id: str) -> None:
+        self.user_id: str = user_id
+        super().__init__("Vouchers can only be used by new users: no purchases and registered recently.")
+
+
+class VoucherTooValuableError(VoucherError):
+    """Raised when the voucher is worth more than the discount limit of the trip."""
+
+    def __init__(self, code: str, value: Decimal, max_discount: Decimal, min_trip_price: Decimal) -> None:
+        self.code: str = code
+        self.value: Decimal = value
+        self.max_discount: Decimal = max_discount
+        self.min_trip_price: Decimal = min_trip_price
+        super().__init__(
+            f"Voucher {code} is worth {value} EUR, but this trip allows at most {max_discount} EUR of discount. "
+            f"Use it on a trip of at least {min_trip_price} EUR."
+        )
+
+
+class VoucherStorageError(Exception):
+    """Base exception for problems saving or loading vouchers."""
+
+
+class VoucherNotFoundError(VoucherStorageError):
+    """Raised when there is no saved voucher with the given code."""
+
+    def __init__(self, code: str) -> None:
+        self.code: str = code
+        super().__init__(f"There is no voucher with code {code!r}.")
+
+
+class InvalidVoucherCodeError(VoucherStorageError):
+    """Raised when a voucher code has characters other than letters, digits, '-' and '_'."""
+
+    def __init__(self, code: object) -> None:
+        self.code: object = code
+        super().__init__(f"Invalid voucher code {code!r}: only letters, digits, '-' and '_' are allowed.")
+
+
+class InvalidVoucherFileError(VoucherStorageError):
+    """Raised when a saved voucher has a missing or unreadable field."""
+
+    def __init__(self, field: str, reason: str) -> None:
+        self.field: str = field
+        self.reason: str = reason
+        super().__init__(f"Invalid voucher file, field '{field}': {reason}.")

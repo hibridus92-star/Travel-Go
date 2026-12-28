@@ -6,6 +6,8 @@ import os
 from datetime import date
 from decimal import Decimal
 
+import config
+
 from exceptions.errors import (
     InsufficientPointsError,
     InvalidPointsAmountError,
@@ -119,6 +121,13 @@ class User:
     def total_paid(self) -> Decimal:
         """Return the total amount the user has paid for trips (read-only)."""
         return self._total_paid
+
+    def is_new_user(self, today: date) -> bool:
+        """True with no purchases and at most config.NEW_USER_MAX_DAYS days after registering.
+
+        Only a new user can use a voucher, which is what makes vouchers a way to invite people.
+        """
+        return self._trips_purchased == 0 and (today - self._registered_on).days <= config.NEW_USER_MAX_DAYS
 
     def record_purchase(self, amount_paid: Decimal | int | str) -> None:
         """Count a purchased trip and add the amount actually paid to the total."""

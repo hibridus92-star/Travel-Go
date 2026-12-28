@@ -5,14 +5,17 @@ from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 
+import config
 from models.activity import Activity, Pubcrawl
 from models.identifiers import is_safe_id, new_id
 from models.money import parse_price
+from models.payment import Payment
 from exceptions.errors import (
     ActivityNotInTripError,
     ActivityOutsideTripDatesError,
     DuplicateParticipantError,
     EmptyTripError,
+    InconsistentPaymentError,
     InvalidPriceError,
     InvalidTripDatesError,
     InvalidTripFileError,
@@ -86,7 +89,7 @@ class Trip:
 
         self._trip_id: str = new_id() if trip_id is None else trip_id
         self._owner_id: str = owner_id
-        self._amount_paid: Decimal | None = None
+        self._payment: Payment | None = None
         self.destination: str = destination
         self._start_date: date = start_date
         self._end_date: date = end_date
@@ -115,13 +118,18 @@ class Trip:
         return self._owner_id
 
     @property
-    def amount_paid(self) -> Decimal | None:
-        """What was paid when the trip was purchased, or None while it is a draft.
+    def payment(self) -> Payment | None:
+        """How the trip was paid, or None while it is a draft.
 
         It is a record made at the moment of the purchase, so it does not change if the price
         of a shared activity changes later.
         """
-        return self._amount_paid
+        return self._payment
+
+    @property
+    def amount_paid(self) -> Decimal | None:
+        """What was paid when the trip was purchased, or None while it is a draft."""
+        return None if self._payment is None else self._payment.amount_paid
 
     @property
     def start_date(self) -> date:
@@ -200,18 +208,29 @@ class Trip:
 
     # --- lifecycle --------------------------------------------------------
 
-    def mark_purchased(self, amount_paid: Decimal | int | str) -> None:
-        """Lock the trip and record what was paid for it.
-
-        The payment and the points of the buyer are handled by services.purchase_service.
-        """
+    def check_purchasable(self) -> None:
+        """Raise the reason why the trip cannot be purchased now (already purchased, or no activities)."""
         self._check_editable("purchase it again")
         if not self._activities:
             raise EmptyTripError(self._trip_id)
+
+    def mark_purchased(self, amount_paid: Decimal | int | str, *, points_redeemed: int = 0,
+                       voucher_code: str | None = None, voucher_points: int = 0, points_earned: int = 0) -> None:
+        """Lock the trip and record how it was paid.
+
+        The amount paid must be the price of the trip minus what the points and the voucher took
+        off, so a mistake in whoever calls this cannot leave a wrong record. The payment, the
+        discounts and the points of the buyer are handled by services.purchase_service.
+        """
+        self.check_purchasable()
         amount: Decimal = parse_price(amount_paid)  # validate before changing anything
+        price: Decimal = self.total_price()
+        expected: Decimal = price - (points_redeemed + voucher_points) * config.POINT_VALUE
+        if amount != expected:
+            raise InconsistentPaymentError(self._trip_id, expected, amount)
 
         self._status = TripStatus.PURCHASED
-        self._amount_paid = amount
+        self._payment = Payment(price, points_redeemed, voucher_code, voucher_points, points_earned, amount)
 
     # --- prices -----------------------------------------------------------
 
@@ -237,8 +256,8 @@ class Trip:
         shown: list[str] = participant_names if participant_names is not None else self._participant_ids
         people: str = ", ".join(shown) if shown else "none"
         state: str = self._status.value
-        if self._amount_paid is not None:
-            state += f", paid {self._amount_paid}"
+        if self._payment is not None:
+            state += f", paid {self._payment.amount_paid}"
         description: str = (
             f"Trip to {self.destination}, {self._start_date} to {self._end_date} ({state})"
             f"\nParticipants: {people}"
@@ -264,7 +283,7 @@ class Trip:
             'start_date': self._start_date.isoformat(),
             'end_date': self._end_date.isoformat(),
             'status': self._status.value,
-            'amount_paid': None if self._amount_paid is None else str(self._amount_paid),
+            'payment': None if self._payment is None else self._payment.to_dict(),
             'activities': activities_as_dicts,
             'participant_ids': self.participant_ids
         }
@@ -295,14 +314,24 @@ class Trip:
         except ValueError:
             raise InvalidTripFileError('status', f"{saved_status!r} is not a valid status") from None
 
-        saved_amount: object = data.get('amount_paid')
-        if saved_amount is not None:
+        saved_payment: object = data.get('payment')
+        saved_amount: object = data.get('amount_paid')  # the older way, before the payment was recorded in full
+        if saved_payment is not None:
+            if trip._status is TripStatus.DRAFT:
+                raise InvalidTripFileError('payment', "a trip that is still a draft has no payment")
+            try:
+                trip._payment = Payment.from_dict(saved_payment)  # type: ignore[arg-type]
+            except (KeyError, TypeError, ValueError) as error:
+                raise InvalidTripFileError('payment', f"it cannot be read ({error})") from None
+        elif saved_amount is not None:
             if trip._status is TripStatus.DRAFT:
                 raise InvalidTripFileError('amount_paid', "a trip that is still a draft has no amount paid")
             try:
-                trip._amount_paid = parse_price(saved_amount)  # type: ignore[arg-type]
+                amount: Decimal = parse_price(saved_amount)  # type: ignore[arg-type]
             except InvalidPriceError:
                 raise InvalidTripFileError('amount_paid', f"{saved_amount!r} is not an amount of money") from None
+            trip._payment = Payment(trip.total_price(), 0, None, 0, 0, amount)
         elif trip._status is TripStatus.PURCHASED:
-            trip._amount_paid = trip.total_price()  # purchased before the amount was recorded: best value known
+            # Purchased before any amount was recorded: the current price is the best value known.
+            trip._payment = Payment(trip.total_price(), 0, None, 0, 0, trip.total_price())
         return trip

@@ -2,7 +2,7 @@
 
 > A travel activity planner with a transferable loyalty system and personalised activity recommendations.
 
-**Status:** early development. The core domain model (activities, trips and users with a travel points balance) is implemented and covered by automated tests. The loyalty features are being added step by step.
+**Status:** the core domain model, JSON persistence, modular services and console application are implemented. The console supports trip planning and simulated purchases with travel points and transferable vouchers. Host profiles, events, tips, recommendations, trip cancellation and the graphical interface remain planned.
 ---
 
 ## Overview
@@ -32,33 +32,36 @@ Existing loyalty schemes, such as Booking.com's Genius programme, reward users i
 
 ## What makes it different
 
-- **Transferable rewards.** Points earned by a user can be turned into a discount voucher and passed on to a new user. The points are deducted from the user who gives the voucher away, which turns loyalty into a social experience and encourages organic growth.
-- **Proactive, personalised recommendations.** The platform suggests activity packages and extras based on each user's history and preferences.
-- **A path towards working with the platform.** Users who have bought enough trips and spent enough on them can become certified local guides, called hosts, for their own city. Hosts get extra discounts and other benefits.
+- **Transferable rewards.** Points earned by a user can be turned into a discount voucher and passed on to a new user. The points are deducted from the issuer when the voucher is created, encouraging users to invite others to the platform.
+- **Planned, personalised recommendations.** The platform will suggest activity packages and extras based on each user's history and preferences. This feature is still planned.
+- **A path towards working with the platform.** Users who meet the purchase and spending requirements can progress towards becoming certified local guides, called hosts. Host profiles, events and tips are planned. Hosts do not receive an extra purchase discount.
 
 ## How the loyalty system works
 
-1. **Earn points.** Users earn points when they buy a trip (that is, its set of activities). Points cannot be earned in any other way, so every point comes from a real purchase.
-2. **Spend points.** Points are exchanged for discounts when buying a trip.
-3. **Share.** A user can turn part of their points into a voucher and give it to a new user to invite them to the platform. The voucher can be used only once and expires after a short time. Points that go unused in an expired voucher are lost.
-4. **Become a host.** A user who has bought a minimum number of trips and spent a minimum amount on them can become a host for their own city, as long as English is among the languages they speak. Hosts get extra discounts and other benefits.
+1. **Earn points.** The owner earns 40 points when purchasing a trip whose total price before discounts is at least 25.00 EUR. Points cannot be earned in any other way.
+2. **Spend points.** Each point is worth 0.05 EUR when used as a discount on a trip. Points and vouchers share a maximum discount of 10 % of the total trip price.
+3. **Share.** A user can turn 100 points (worth 5.00 EUR) into a voucher and give its code to someone else. The points are deducted when the voucher is issued. It can be redeemed only once, by a new user with no previous purchases who registered within the last 30 days. It remains valid for seven days, and points from expired vouchers are lost.
+4. **Become a host.** The profile dashboard shows progress towards the host requirements: at least five purchased trips, 200 EUR paid in total and English among the user's languages. Host profiles and activities are still planned. Hosts receive no additional purchase discount.
 
-The exact amounts (points per action, discount rates and host requirements) are still being defined and are not fixed in this document.
+The loyalty rules and their configurable values are centralised in `config.py`.
 
 ## Current features
 
 The current codebase models trips, activities and users:
 
 - Activity hierarchy (`Activity`, `GuideTour`, `Pubcrawl`) with polymorphic behaviour
-- Trip management with dates, a draft and purchased lifecycle, and the price per person and in total
-- Trip owner and purchase with a simulated payment: the owner pays, the trip is locked, and points are earned for each trip and on birthdays
-- Trip participants, stored as user IDs, with duplicates and unknown participants rejected
-- Users with a unique ID, an age calculated from their birth date and a travel points balance that can only change by earning or redeeming points
-- JSON persistence: one file per trip and one per user, loaded by ID, with each activity restored to its correct class
-- A catalogue of activities (`catalog/activities.json`) that can be browsed by city
-- Custom exceptions for invalid data
-- A console application to create profiles, plan trips from the catalogue, add participants, purchase them with a simulated payment and see the loyalty summary
-- Profiles protected by a password (only a salted hash is saved) and an age limit of 18 for pub crawls
+- Trip management with dates, a draft and purchased lifecycle, participants and price calculations
+- Trip ownership and simulated purchases: only the owner pays, the trip is locked and the payment record is kept
+- Travel points earned through qualifying purchases, with configurable values and minimum purchase price
+- Discounts using travel points, with a shared 10 % limit for points and vouchers
+- Transferable vouchers: users can issue, list and share vouchers, and eligible new users can redeem them when purchasing a trip
+- Users with a unique ID, password protection, registration date, purchase history and a travel points balance
+- Host eligibility progress shown in the loyalty dashboard
+- JSON persistence for trips, users and vouchers
+- An activity catalogue (`catalog/activities.json`) that can be browsed by city
+- Custom exceptions for invalid data and rejected operations
+- A console application to create profiles, plan trips, manage vouchers and purchase trips
+- An age limit of 18 for pub crawls, checked on the day of the activity
 - Automated tests with `pytest`
 
 ## Roadmap
@@ -73,12 +76,12 @@ The current codebase models trips, activities and users:
 - [x] Trip purchase and points
 - [x] Console interface with loyalty dashboard (first usable version)
 - [x] Passwords and an age limit for pub crawls
-- [ ] Discounts and vouchers for new users
+- [x] Discounts and vouchers for new users
 - [ ] Host profiles, events and tips
 - [ ] Activity recommendations
-- [ ] Graphical interface (to be evaluated)
 - [ ] Trip cancellation
 - [ ] Catalogue of five cities, with the platform's guides
+- [ ] Graphical interface (final phase, to be evaluated)
 
 ## Documentation
 
@@ -113,7 +116,7 @@ The tests live in the `tests/` folder. Any files they write go to temporary fold
 - Python 3
 - PyCharm
 - Git and GitHub
-- pytest (development only
+- pytest (development only)
 
 ## Author
 
