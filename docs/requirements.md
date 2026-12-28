@@ -1,6 +1,6 @@
 # Travel&Go: requirements
 
-Last updated: November 2026
+Last updated: December 2026
 
 This document defines what Travel&Go must do. It is the reference for the design, the code and the tests, and it must be updated in the same branch as any change to the model.
 
@@ -10,7 +10,7 @@ Requirement IDs are grouped by area (`TRP-03`, `VCH-02`...), so adding a require
 
 **In scope:** planning the activities of a trip once the user has chosen the destination and the length of the stay, and a loyalty system built around points, discounts, transferable vouchers and local hosts.
 
-**Out of scope:** accommodation, transport, real payments, user authentication and cancellations or refunds (see [Known limitations](#6-known-limitations)).
+**Out of scope:** accommodation, transport, real payment processing, external identity verification and password recovery, and trip cancellations or refunds (see [Known limitations](#6-known-limitations)).
 
 ## 2. Glossary
 
@@ -20,11 +20,11 @@ Requirement IDs are grouped by area (`TRP-03`, `VCH-02`...), so adding a require
 | Trip | A destination, a date range, a set of activities and a set of participants. |
 | Owner | The user who books a trip. Only the owner pays and earns the benefits of the purchase. |
 | Participant | A registered user taking part in a trip. The owner is also a participant. |
-| Travel points | The loyalty balance of a user. They can be exchanged for discounts or turned into vouchers. |
-| Voucher | A code that carries a fixed number of points. Issued by one user, redeemable only by a new user. |
+| Travel points | The loyalty balance of a user. They can be exchanged for purchase discounts or turned into vouchers. |
+| Voucher | A single-use code that carries a fixed number of points. It is issued by one user and can only be redeemed by an eligible new user other than its issuer. |
 | New user | A user with no purchases who registered 30 days ago or less. |
-| Host | A user certified as a local guide who organises activities. The code calls the profile `GuideProfile`. |
-| Tip | Money given on top of the price to the host of an activity. It goes to Travel&Go. |
+| Host | A user who meets the platform's requirements to become a local guide. The code calls the profile `GuideProfile`. Host profiles and events are planned. |
+| Tip | Money given on top of the price to the host of an activity. Under the agreed model, 80 % goes to the host and 20 % to Travel&Go. |
 
 ## 3. Functional requirements
 
@@ -72,9 +72,9 @@ Requirement IDs are grouped by area (`TRP-03`, `VCH-02`...), so adding a require
 
 | ID | Requirement | Status |
 |---|---|---|
-| PUR-01 | Only the owner buys a draft trip and pays its full price after discounts. | Partly done (discounts come later) |
-| PUR-02 | The payment is simulated. No payment data is stored. | Done |
-| PUR-03 | A purchase locks the trip, adds one to the trips purchased, adds the amount actually paid to the total paid, awards the points and uses up the points and the voucher that were applied. A rejected purchase changes nothing. The trip keeps a record of the amount paid. | Partly done (points and vouchers used come later) |
+| PUR-01 | Only the owner buys a draft trip. The owner pays the total price after any points and voucher discounts have been applied. | Done |
+| PUR-02 | The payment is simulated; no real payment transaction or payment credentials are processed or stored. The purchased trip keeps a `Payment` record of its original price, applied discounts, points earned and amount actually paid. | Done |
+| PUR-03 | A purchase locks the trip, adds one to the trips purchased, adds the amount actually paid to the total paid, awards the points and consumes the points and voucher that were applied. A rejected purchase changes nothing. The trip keeps a complete record of the simulated payment. | Done |
 | PUR-04 | Only the owner can cancel a trip. Up to 48 hours before 00:00 of the first day of the trip, the cancellation gives a full refund: the amount paid is returned, the points redeemed are given back and the points earned are taken away (the cancellation is rejected if they were already spent). A voucher that was used is not given back. After that time the trip can still be cancelled, but without any refund and keeping the points earned. In both cases the trip is deleted from the saved files and it stops counting as a purchased trip and as money paid. The time is the one of the computer. | Planned |
 | PUR-05 | A trip needs at least one activity to be purchased. | Done |
 | PUR-06 | The price of an activity is paid to the platform, which keeps 25 % of the list price and owes the other 75 % to the host, who is paid when the activity takes place. Discounts are paid by the platform, not by the host. If a trip is cancelled without refund, the host is still paid. What is owed to each host is kept apart from the trips, because a cancelled trip is deleted. | Planned |
@@ -86,36 +86,36 @@ Requirement IDs are grouped by area (`TRP-03`, `VCH-02`...), so adding a require
 | PNT-01 | Points change only by earning or redeeming. The balance is never negative and invalid amounts are rejected. | Done |
 | PNT-02 | The owner earns a fixed number of points for each trip purchased, only if the total price of the trip, before any discount, reaches a minimum. | Done |
 | PNT-03 | Points are earned only by purchasing trips. There are no points for a birthday or for anything else that cannot be verified, because an account costs nothing to create. | Done |
-| PNT-04 | A host earns points only by purchasing trips, like any other user. Tips are paid to the host in euros and never become points. | Planned |
+| PNT-04 | A host earns points only by purchasing trips, like any other user. Tips are paid in euros and never become points. | Planned |
 
 ### 3.6 Discounts (DSC)
 
 | ID | Requirement | Status |
 |---|---|---|
-| DSC-01 | When buying a trip, a user can exchange points for a discount: one point is worth 0.05 EUR. The user chooses how many points to apply, up to the limit of DSC-03. | Planned |
+| DSC-01 | When buying a trip, a user can exchange points for a discount: one point is worth 0.05 EUR. The user chooses how many points to apply, up to the limit of DSC-03. | Done |
 | DSC-02 | Hosts get no extra discount: they buy like any other user. | Done |
-| DSC-03 | The discount of a purchase, adding points and voucher, never exceeds 10 % of the price. A voucher worth more than that limit cannot be used on that trip, and the console says the cheapest trip on which it fits. | Planned |
-| DSC-04 | Money amounts are rounded to cents. | Planned |
+| DSC-03 | The discount of a purchase, adding points and voucher, never exceeds 10 % of the total price. A voucher worth more than that limit cannot be used on that trip, and the error explains the minimum trip price on which it fits. | Done |
+| DSC-04 | Money amounts are handled with `Decimal` and rounded down to cents when calculating the maximum discount. | Done |
 
 ### 3.7 Vouchers (VCH)
 
 | ID | Requirement | Status |
 |---|---|---|
-| VCH-01 | A user can turn 100 points (worth 5.00 EUR) into a voucher. The points are deducted from the user when the voucher is issued, and the operation is rejected if the balance is not enough. | Planned |
-| VCH-02 | A voucher has a code, a value in points and an issue date. It expires seven days after issue and can be used only once. | Planned |
-| VCH-03 | The voucher code can be given to anyone, but only a new user can redeem it (no purchases and registered 30 days ago or less). | Planned |
-| VCH-04 | A voucher is redeemed when buying a trip and gives the same discount as the same number of points. It counts towards the limit of DSC-03. | Planned |
-| VCH-05 | The points of a voucher that expires unused are lost. This pushes users to spend their points soon or to pass them on to a new user. | Planned |
+| VCH-01 | A user can turn 100 points (worth 5.00 EUR at the current point value) into a voucher. The points are deducted from the user when the voucher is issued, and the operation is rejected if the balance is not enough. | Done |
+| VCH-02 | A voucher has a code, a value in points and an issue date. It expires seven days after issue and can be used only once. | Done |
+| VCH-03 | The voucher code can be given to anyone, but only a new user can redeem it (no purchases and registered 30 days ago or less). The issuer cannot redeem their own voucher. | Done |
+| VCH-04 | A voucher is redeemed when buying a trip and gives the same discount as the same number of points. It counts towards the limit of DSC-03. | Done |
+| VCH-05 | The points of a voucher that expires unused are lost; they are not returned to the issuer. | Done |
 
 ### 3.8 Hosts (HST)
 
 | ID | Requirement | Status |
 |---|---|---|
-| HST-01 | A user is a host while they meet all of these: at least 5 trips purchased, at least 200 EUR paid in total (the amount really paid, and cancelled trips do not count) and English among their languages. The category is calculated every time, so it is lost if the numbers go down, and the events already created are kept. | Planned |
+| HST-01 | The app calculates host progress using these requirements: at least 5 trips purchased, at least 200 EUR paid in total (the amount really paid, and cancelled trips do not count) and English among the user's languages. The calculation is available in the profile dashboard; host profiles and the ability to act as a host are not implemented yet. | Partly done |
 | HST-02 | A host profile has a name, a nickname, the city and the country of the host, languages, stars and the references received. | Planned |
 | HST-03 | After an activity has finished, each participant is asked for two separate references: one about the activity (a rating from 1 to 5 and an opinion) and one about the host (first positive or negative, then an opinion). A person can give one of each per activity, and a host cannot review themselves. The texts are shown on the profile of the host without the name of the author. | Planned |
 | HST-04 | A host can create events in their own city, which is the city of their profile and cannot be changed. An event is made from one of the templates (guided tour of a part of the city, guided museum tour and night pub crawl) with a date and time, an optional weekly repetition, a price between the minimum and the maximum of its kind and a capacity of 15 people for tours and 25 for pub crawls. A host cannot book their own events. A city is identified by its name and its country, compared without capitals or surrounding spaces. This replaces claiming activities of the catalogue. | Planned |
-| HST-05 | Host benefits: 75 % of the list price of their activities (PUR-06), 80 % of the tips (TIP-03) and stars as prestige. | Planned |
+| HST-05 | A host receives 75 % of the list price of their activities (PUR-06), 80 % of the tips (TIP-03) and stars as prestige. Hosts do not receive an extra purchase discount. | Planned |
 | HST-06 | A host earns one star for every 10 positive references and loses one for every 5 negative ones, from 0 to 5 stars. Stars only show prestige: when two hosts of a city offer the same kind of activity, the one with more stars is shown first. | Planned |
 
 ### 3.9 Tips (TIP)
@@ -138,10 +138,10 @@ Requirement IDs are grouped by area (`TRP-03`, `VCH-02`...), so adding a require
 
 | ID | Requirement | Status |
 |---|---|---|
-| UI-01 | A console interface lets the user create or select a profile, build a trip from the catalogue, buy it and, as each feature arrives, use vouchers, hosting and tips. Any participant can edit a draft trip, but only the owner can purchase it. | Partly done (profiles, trips and purchases; vouchers, hosting and tips come later) |
+| UI-01 | A console interface lets the user create or select a profile, build a trip from the catalogue, buy it and use travel points and vouchers. Hosting and tips will be added later. Any participant can edit a draft trip, but only the owner can purchase it. | Partly done (profiles, trips, purchases, points and vouchers; hosting and tips come later) |
 | UI-02 | The profile screen works as the loyalty dashboard: points, trips purchased, total paid and progress towards becoming a host. | Done |
 | UI-03 | The business logic lives in a `services/` package and the console only reads and prints in a `cli/` package, so the console can be replaced by a desktop application. The participants of a trip are chosen from the list of saved profiles. | Done |
-| UI-04 | A graphical interface is to be evaluated. | Planned |
+| UI-04 | A graphical interface is to be evaluated after the planned functional features are complete. | Planned |
 | UI-05 | The console shows only ASCII characters, so it looks the same in every terminal, and amounts are written in EUR. | Done |
 
 ## 4. Configurable values
@@ -151,22 +151,22 @@ Every number below lives in one configuration module, so changing a rule never m
 | Value | Content | Status |
 |---|---|---|
 | Points per purchased trip | 40 | Agreed |
-| Minimum trip price to earn those points | 25.00 € | Provisional |
+| Minimum trip price to earn those points | 25.00 EUR, before discounts | Provisional |
 | Value of a point | 0.05 EUR | Agreed |
-| Maximum discount of a purchase (points and voucher together) | 10 % | Agreed |
-| Points of a voucher | 100 | Provisional |
+| Maximum discount of a purchase (points and voucher together) | 10 % of the total trip price | Agreed |
+| Points of a voucher | 100 (5.00 EUR at the current point value) | Provisional |
+| Voucher validity | 7 days, including the last valid day | Agreed |
+| Maximum age of the registration of a new user | 30 days, with no previous purchases | Agreed |
 | Share of an activity that the platform keeps | 25 % | Agreed |
-| Voucher validity | 7 days | Agreed |
-| Maximum age of the registration of a new user | 30 days | Agreed |
 | Host requirement: trips purchased | 5 | Agreed |
-| Host requirement: total paid | 200 € | Agreed |
+| Host requirement: total paid | 200 EUR | Agreed |
 | Host requirement: language | `en` | Agreed |
 | Tips allowed | 5 EUR or 10 EUR, of which the platform keeps 20 % | Agreed |
 | Rating of an activity | 1 to 5 | Agreed |
-| Cancellation with refund | up to 48 hours before 00:00 of the first day of the trip | Agreed |
+| Cancellation with refund | Up to 48 hours before 00:00 of the first day of the trip | Agreed |
 | Capacity of an event | 15 people in tours, 25 in pub crawls | Agreed |
 | Minimum age for a pub crawl | 18, on the day of the activity | Agreed |
-| Stars of a host | one for every 10 positive references, minus one for every 5 negative ones, from 0 to 5 | Agreed |
+| Stars of a host | One for every 10 positive references, minus one for every 5 negative ones, from 0 to 5 | Agreed |
 | Password length | 8 to 128 characters, 3 attempts for each login | Agreed |
 
 *Agreed* values are decisions. *Provisional* ones are a starting point that is expected to change after testing the loyalty system.
@@ -190,9 +190,9 @@ Every number below lives in one configuration module, so changing a rule never m
 
 ## 6. Known limitations
 
-- The payment is simulated.
+- The payment is simulated; there is no payment provider or real transaction.
 - Participants must be registered users, so children or older people without an account cannot be added as participants.
-- `purchase_and_save` saves the trip first and then the buyer. A crash between the two saves could leave a purchased trip whose owner has not received the points yet.
+- `purchase_and_save` saves a redeemed voucher first (when there is one), then the trip and then the buyer. A failure between these file writes could leave a partially saved purchase. Voucher issuance saves the user before the new voucher.
 - Profiles and trips cannot be deleted from the console.
 - Trips can only be planned for the cities of the catalogue and inside the dates of its activities, because the catalogue is a small sample.
 - The console is in English.
@@ -208,6 +208,7 @@ Every number below lives in one configuration module, so changing a rule never m
 - The catalogue is a sample file with fixed dates in 2027, and its activities are shared objects, so a trip can change them (see the price rule of the purchase step).
 - Trip files saved before trips had dates cannot be loaded: they are rejected with an error that names the missing field.
 - The `tips_included` field of a guided tour will be removed when tips are implemented, because a tip is a separate payment (see TIP-03).
+- Vouchers are issued as points are deducted. If a voucher expires unused, its points are lost and cannot be restored.
 
 ## 7. Decision log
 
@@ -216,8 +217,8 @@ Every number below lives in one configuration module, so changing a rule never m
 | D1 | The app organises activities only. | Accommodation and transport are out of scope. |
 | D2 | To become a host: 5 trips, 200 EUR paid and English. Hosts create events in the city of their profile. | Replaces the first proposal of 10 trips and 5 vouchers redeemed, and the idea of claiming activities. |
 | D3 | The 200 EUR count the amount actually paid, and cancelled trips do not count. | It reflects real spending and benefits the platform. |
-| D4 | A voucher is made of points that are deducted at issue. Points of an expired voucher are lost. | Users are encouraged to spend points soon or to invite new users. |
-| D5 | The extra discount for hosts was removed. | See D33. |
+| D4 | A voucher is made of points that are deducted at issue. Points of an expired voucher are lost. | Users are encouraged to spend points soon or to pass them on to a new user. |
+| D5 | The extra discount for hosts was removed. | Hosts buy under the same discount rules as every other user. |
 | D6 | Tips are paid to the host in euros (80 %) and the platform keeps 20 %. They never become points. | Replaces the ideas that the platform keeps the tips and that the host receives points. |
 | D7 | Prices are per person and the owner pays for everyone. | The trip price depends on the number of participants. |
 | D8 | A trip is a draft until it is purchased, then it is locked. | The price cannot change after paying. |
@@ -240,7 +241,7 @@ Every number below lives in one configuration module, so changing a rule never m
 | D25 | The console is in English and shows only ASCII characters. | It matches the repository and it looks the same in every Windows terminal. |
 | D26 | Participants are chosen by number from the saved profiles. Any participant can edit a draft, but only the owner purchases. | Nobody has to type or copy an ID, and the rights follow the rules of the owner and the participants. |
 | D27 | Logging in is choosing a profile and typing its password. | See D31. |
-| D28 | A purchase saves the trip first and then the buyer. | A failure between the two saves must not allow the same trip to be purchased twice. |
+| D28 | A purchase saves a redeemed voucher first (if any), then the trip and then the buyer. | A voucher must not remain reusable after it has paid for a trip; saving order makes partial failures visible. |
 | D29 | The rules live in `services/` and `models/`, and the console only asks and shows. | The console can be replaced, and an automated test keeps the layers apart. |
 | D30 | The console offers only the cities of the catalogue as destinations, and a trip cannot start in the past. | A trip without activities to choose from would be useless. |
 | D31 | Every profile has a password. Only a salted scrypt hash is saved, the password is typed twice and it is not shown. | The data folder holds personal data, and the minimum to protect it is a password. |
