@@ -493,3 +493,12 @@ class InvalidHostEventFileError(HostEventStorageError):
         super().__init__(
             f"Invalid host event file, field '{field}': {reason}."
         )
+
+class HostProfileRequiredError(HostProfileError):
+    """Raised when an operation requires a host profile that does not exist."""
+
+    def __init__(self, user_id: str) -> None:
+        self.user_id: str = user_id
+        super().__init__(
+            f"User {user_id!r} does not have a host profile."
+        )
