@@ -502,3 +502,36 @@ class HostProfileRequiredError(HostProfileError):
         super().__init__(
             f"User {user_id!r} does not have a host profile."
         )
+
+class HostEventCityMismatchError(TripError):
+    """Raised when a host event is added to a trip in another city."""
+
+    def __init__(self, event_id: str, event_city: str, destination: str) -> None:
+        self.event_id: str = event_id
+        self.event_city: str = event_city
+        self.destination: str = destination
+        super().__init__(
+            f"Host event {event_id!r} takes place in {event_city!r}, "
+            f"not in trip destination {destination!r}."
+        )
+
+
+class HostEventHostParticipationError(TripError):
+    """Raised when a host is included as a participant in their own event."""
+
+    def __init__(self, user_id: str, event_id: str) -> None:
+        self.user_id: str = user_id
+        self.event_id: str = event_id
+        super().__init__(
+            f"Host {user_id!r} cannot participate in their own event {event_id!r}."
+        )
+
+
+class DuplicateHostEventInTripError(TripError):
+    """Raised when the same host event occurrence is added twice to a trip."""
+
+    def __init__(self, event_id: str) -> None:
+        self.event_id: str = event_id
+        super().__init__(
+            f"Host event occurrence {event_id!r} is already in this trip."
+        )
