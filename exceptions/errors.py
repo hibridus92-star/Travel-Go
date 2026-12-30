@@ -418,3 +418,17 @@ class InvalidVoucherFileError(VoucherStorageError):
         self.field: str = field
         self.reason: str = reason
         super().__init__(f"Invalid voucher file, field '{field}': {reason}.")
+
+class HostProfileError(Exception):
+    """Base exception for host profile errors."""
+
+class InvalidHostProfileError(HostProfileError):
+    """Raised when a host profile field contains invalid data."""
+
+    def __init__(self, field: str, value: object, reason: str) -> None:
+        self.field: str = field
+        self.value: object = value
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid host profile field '{field}' with value {value!r}: {reason}."
+        )
