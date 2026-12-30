@@ -460,3 +460,36 @@ class InvalidHostEventFieldError(ActivityError):
         super().__init__(
             f"Invalid host event field '{field}' with value {value!r}: {reason}."
         )
+
+class HostEventStorageError(Exception):
+    """Base exception for host event storage problems."""
+
+
+class HostEventNotFoundError(HostEventStorageError):
+    """Raised when a host event occurrence does not exist."""
+
+    def __init__(self, event_id: str) -> None:
+        self.event_id: str = event_id
+        super().__init__(f"No saved host event with ID {event_id!r}.")
+
+
+class InvalidHostEventIdError(HostEventStorageError):
+    """Raised when an event ID cannot safely be used as a file name."""
+
+    def __init__(self, event_id: object) -> None:
+        self.event_id: object = event_id
+        super().__init__(
+            f"Invalid host event ID {event_id!r}: "
+            "only letters, digits, '-' and '_' are allowed."
+        )
+
+
+class InvalidHostEventFileError(HostEventStorageError):
+    """Raised when a saved host event file cannot be read."""
+
+    def __init__(self, field: str, reason: str) -> None:
+        self.field: str = field
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid host event file, field '{field}': {reason}."
+        )
