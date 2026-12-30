@@ -535,3 +535,57 @@ class DuplicateHostEventInTripError(TripError):
         super().__init__(
             f"Host event occurrence {event_id!r} is already in this trip."
         )
+
+class HostEventCapacityError(TripError):
+    """Base exception for host event capacity problems."""
+
+
+class HostEventCapacityExceededError(HostEventCapacityError):
+    """Raised when a host event occurrence does not have enough seats."""
+
+    def __init__(
+        self,
+        event_id: str,
+        capacity: int,
+        confirmed_participants: int,
+        requested_participants: int,
+    ) -> None:
+        self.event_id: str = event_id
+        self.capacity: int = capacity
+        self.confirmed_participants: int = confirmed_participants
+        self.requested_participants: int = requested_participants
+        self.total_requested: int = confirmed_participants + requested_participants
+        super().__init__(
+            f"Host event {event_id!r} has capacity {capacity}, but "
+            f"{confirmed_participants} confirmed seat(s) are already occupied "
+            f"and {requested_participants} more are requested."
+        )
+
+
+class HostEventCapacityCheckError(HostEventCapacityError):
+    """Raised when global reservations cannot be checked safely."""
+
+    def __init__(
+        self,
+        event_id: str,
+        trip_id: str,
+        reason: str,
+    ) -> None:
+        self.event_id: str = event_id
+        self.trip_id: str = trip_id
+        self.reason: str = reason
+        super().__init__(
+            f"Could not verify capacity for event {event_id!r}: "
+            f"trip {trip_id!r} could not be checked ({reason})."
+        )
+
+
+class HostEventCapacityRepositoryRequiredError(HostEventCapacityError):
+    """Raised when a trip with host events is processed without the required repositories."""
+
+    def __init__(self, trip_id: str) -> None:
+        self.trip_id: str = trip_id
+        super().__init__(
+            f"Trip {trip_id!r} contains host events and requires the trip "
+            "and host event repositories for capacity validation."
+        )
