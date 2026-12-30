@@ -439,3 +439,13 @@ class HostProfileAlreadySetError(HostProfileError):
     def __init__(self, user_id: str) -> None:
         self.user_id: str = user_id
         super().__init__(f"User {user_id!r} already has a host profile.")
+
+class HostNotEligibleError(HostProfileError):
+    """Raised when a user does not meet the requirements to become a host."""
+
+    def __init__(self, user_id: str, progress: object) -> None:
+        self.user_id: str = user_id
+        self.progress: object = progress
+        super().__init__(
+            f"User {user_id!r} does not meet the requirements to become a host."
+        )
