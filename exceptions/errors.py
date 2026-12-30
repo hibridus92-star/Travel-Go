@@ -432,3 +432,10 @@ class InvalidHostProfileError(HostProfileError):
         super().__init__(
             f"Invalid host profile field '{field}' with value {value!r}: {reason}."
         )
+
+class HostProfileAlreadySetError(HostProfileError):
+    """Raised when a user tries to replace an existing host profile."""
+
+    def __init__(self, user_id: str) -> None:
+        self.user_id: str = user_id
+        super().__init__(f"User {user_id!r} already has a host profile.")

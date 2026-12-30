@@ -9,7 +9,10 @@ from decimal import Decimal
 import config
 
 from exceptions.errors import (
+    HostProfileAlreadySetError,
+    HostProfileError,
     InsufficientPointsError,
+    InvalidHostProfileError,
     InvalidPointsAmountError,
     InvalidPriceError,
     InvalidTravelPointsBalanceError,
@@ -17,6 +20,7 @@ from exceptions.errors import (
     InvalidUserIdError,
     UserNotFoundError,
 )
+from models.host_profile import HostProfile
 from models.identifiers import is_safe_id, new_id
 from models.money import parse_price
 from models.password import PasswordHash
@@ -48,21 +52,21 @@ class User:
         self.birth_date: date = birth_date
         self.city: str = city
         self.country: str = country
-        self.languages: list[str] = list(languages)  # copy, so the caller's list is not shared
+        self.languages: list[str] = list(languages)
 
-        # A new user gets a fresh ID; a user loaded from disk keeps the one it had
+        # A new user gets a fresh ID; a user loaded from disk keeps the one it had.
         if user_id is None:
             user_id = new_id()
         self._user_id: str = user_id
 
-        # The registration date is the day the account is created, unless a saved one is given
+        # The registration date is the day the account is created, unless a saved one is given.
         self._registered_on: date = date.today() if registered_on is None else registered_on
 
-        # A new user has no points, no purchases and is not a guide yet
+        # A new user has no points, no purchases and no host profile yet.
         self._travel_points: int = 0
         self._trips_purchased: int = 0
         self._total_paid: Decimal = Decimal("0.00")
-        self.guide_profile: object | None = None
+        self._host_profile: HostProfile | None = None
 
         # Only a hash of the password is kept. A user without one comes from an older file.
         self._password: PasswordHash | None = None if password is None else PasswordHash.create(password)
@@ -71,6 +75,34 @@ class User:
     def user_id(self) -> str:
         """Return the user's unique ID (read-only)."""
         return self._user_id
+
+    @property
+    def host_profile(self) -> HostProfile | None:
+        """Return the user's host profile, or None if they have not created one."""
+        return self._host_profile
+
+    def attach_host_profile(self, profile: HostProfile) -> None:
+        """Attach a host profile belonging to this user.
+
+        A profile cannot be replaced once attached, so its identity and reference
+        counters cannot accidentally be lost.
+        """
+        if self._host_profile is not None:
+            raise HostProfileAlreadySetError(self.user_id)
+
+        if not isinstance(profile, HostProfile):
+            raise InvalidHostProfileError(
+                "profile", profile, "must be a HostProfile instance"
+            )
+
+        if profile.user_id != self.user_id:
+            raise InvalidHostProfileError(
+                "user_id",
+                profile.user_id,
+                f"must match the owning user's ID {self.user_id!r}",
+            )
+
+        self._host_profile = profile
 
     @property
     def has_password(self) -> bool:
@@ -82,7 +114,7 @@ class User:
         self._password = PasswordHash.create(password)
 
     def check_password(self, password: str) -> bool:
-        """True if the password is the one of the user. A user without a password never matches."""
+        """True if the password is the one of the user. A user without one never matches."""
         return self._password is not None and self._password.matches(password)
 
     @property
@@ -131,7 +163,7 @@ class User:
 
     def record_purchase(self, amount_paid: Decimal | int | str) -> None:
         """Count a purchased trip and add the amount actually paid to the total."""
-        amount: Decimal = parse_price(amount_paid)  # validate before changing anything
+        amount: Decimal = parse_price(amount_paid)
 
         self._trips_purchased += 1
         self._total_paid += amount
@@ -168,11 +200,12 @@ class User:
             'trips_purchased': self.trips_purchased,
             'total_paid': str(self.total_paid),
             'password': None if self._password is None else self._password.to_dict(),
+            'host_profile': None if self.host_profile is None else self.host_profile.to_dict(),
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> User:
-        """Create a user from a dictionary, restoring their ID and travel points."""
+        """Create a user from a dictionary, restoring their ID, points and host profile."""
         balance: int = data['travel_points']
 
         # Validate the saved balance before creating the user.
@@ -180,17 +213,25 @@ class User:
             raise InvalidTravelPointsBalanceError(balance)
 
         # The purchase data is new, so files saved before it have none of it.
-        registered_on: date = date.today()  # an older user is treated as registered now: no past points
+        registered_on: date = date.today()
         if 'registered_on' in data:
             try:
                 registered_on = date.fromisoformat(data['registered_on'])
             except (TypeError, ValueError):
-                raise InvalidUserFileError('registered_on', f"{data['registered_on']!r} is not a valid ISO date") from None
+                raise InvalidUserFileError(
+                    'registered_on',
+                    f"{data['registered_on']!r} is not a valid ISO date",
+                ) from None
+
         trips_purchased: int = _read_count(data, 'trips_purchased')
+
         try:
             total_paid: Decimal = parse_price(data.get('total_paid', "0.00"))
         except InvalidPriceError:
-            raise InvalidUserFileError('total_paid', f"{data['total_paid']!r} is not an amount of money") from None
+            raise InvalidUserFileError(
+                'total_paid',
+                f"{data['total_paid']!r} is not an amount of money",
+            ) from None
 
         saved_password: object = data.get('password')
         password_hash: PasswordHash | None = None
@@ -198,7 +239,10 @@ class User:
             try:
                 password_hash = PasswordHash.from_dict(saved_password)  # type: ignore[arg-type]
             except (KeyError, TypeError, ValueError) as error:
-                raise InvalidUserFileError('password', f"it is not a valid password hash ({error})") from None
+                raise InvalidUserFileError(
+                    'password',
+                    f"it is not a valid password hash ({error})",
+                ) from None
 
         user: User = cls(
             name=data['name'],
@@ -211,17 +255,28 @@ class User:
             registered_on=registered_on,
         )
 
-        # The points and the purchases cannot go through the constructor, so they are restored here.
+        # The points and the purchases cannot go through the constructor.
         user._travel_points = balance
         user._trips_purchased = trips_purchased
         user._total_paid = total_paid
         user._password = password_hash
 
+        # Older user files do not contain this field, so they load without a host profile.
+        saved_host_profile: object = data.get('host_profile')
+        if saved_host_profile is not None:
+            try:
+                profile: HostProfile = HostProfile.from_dict(saved_host_profile)
+                user.attach_host_profile(profile)
+            except HostProfileError as error:
+                raise InvalidUserFileError(
+                    'host_profile', str(error)
+                ) from None
+
         return user
 
     def save(self, directory: str = USERS_DIR) -> None:
         """Save the user to '<directory>/<user_id>.json', creating the directory if needed."""
-        path: str = _user_path(self.user_id, directory)  # validate before touching the disk
+        path: str = _user_path(self.user_id, directory)
         os.makedirs(directory, exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             json.dump(self.to_dict(), f, indent=4)
@@ -234,7 +289,6 @@ class User:
             with open(path, "r", encoding="utf-8") as f:
                 data: dict = json.load(f)
         except FileNotFoundError:
-            # Hide the low-level error: the caller only needs to know the user does not exist.
             raise UserNotFoundError(user_id) from None
 
         return cls.from_dict(data)
