@@ -449,3 +449,14 @@ class HostNotEligibleError(HostProfileError):
         super().__init__(
             f"User {user_id!r} does not meet the requirements to become a host."
         )
+
+class InvalidHostEventFieldError(ActivityError):
+    """Raised when a host event contains an invalid field."""
+
+    def __init__(self, field: str, value: object, reason: str) -> None:
+        self.field: str = field
+        self.value: object = value
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid host event field '{field}' with value {value!r}: {reason}."
+        )

@@ -38,36 +38,48 @@ def _validate_activity_id(activity_id: object) -> str:
 
 def _validate_start(starts_at: object) -> datetime:
     """Return the start if it is a datetime without time zone, or raise."""
-    # A plain date is not accepted: datetime is a subclass of date, but not the other way round.
     if not isinstance(starts_at, datetime):
         raise InvalidStartTimeError(starts_at, "it must be a datetime (a date and a time)")
     if starts_at.tzinfo is not None:
-        raise InvalidStartTimeError(starts_at, "it must not have a time zone, use the local time of the destination")
+        raise InvalidStartTimeError(
+            starts_at,
+            "it must not have a time zone, use the local time of the destination",
+        )
     return starts_at
 
 
 def _start_from_json(value: object) -> datetime:
-    """Read a start saved as text in ISO format (for example '2027-03-14T10:00:00')."""
+    """Read a start saved as text in ISO format."""
     if isinstance(value, str):
         try:
             return datetime.fromisoformat(value)
         except ValueError:
-            raise InvalidStartTimeError(value, "it is not a valid ISO date and time") from None
+            raise InvalidStartTimeError(
+                value, "it is not a valid ISO date and time"
+            ) from None
     return _validate_start(value)
 
 
 class Activity:
     events_count: int = 0
 
-    def __init__(self, name: str, city: str, location: str, price: Decimal | int | str,
-                 starts_at: datetime, activity_id: str | None = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        city: str,
+        location: str,
+        price: Decimal | int | str,
+        starts_at: datetime,
+        activity_id: str | None = None,
+    ) -> None:
         self._name: str = _validate_name(name)
         self._city: str = _validate_city(city)
         self.location: str = location
         self._price: Decimal = parse_price(price)
         self._starts_at: datetime = _validate_start(starts_at)
-        self._activity_id: str = new_id() if activity_id is None else _validate_activity_id(activity_id)
-        # Only reached when every value is valid, so a rejected activity is not counted.
+        self._activity_id: str = (
+            new_id() if activity_id is None else _validate_activity_id(activity_id)
+        )
         Activity.events_count += 1
 
     @property
@@ -98,80 +110,119 @@ class Activity:
 
     @property
     def starts_at(self) -> datetime:
-        """The start of the activity. It has no setter: an activity that is already part of a trip cannot move."""
+        """The start of the activity. It cannot change."""
         return self._starts_at
 
     def describe(self) -> str:
         return (
-            f'\nEvent: {self.name}\nCity: {self.city}\nLocation: {self.location}'
-            f'\nStarts: {self.starts_at:%Y-%m-%d %H:%M}\nPrice: {self.price}'
+            f"\nEvent: {self.name}\nCity: {self.city}\nLocation: {self.location}"
+            f"\nStarts: {self.starts_at:%Y-%m-%d %H:%M}\nPrice: {self.price}"
         )
 
     def __lt__(self, other: Activity) -> bool:
         return self.price < other.price
 
     def to_dict(self) -> dict:
-        """Convert the activity to a dictionary. Subclasses extend it with their own fields.
+        """Convert the activity to a dictionary.
 
         The price is saved as text because JSON has no exact decimal type.
         """
         return {
-            'activity_id': self.activity_id,
-            'name': self.name,
-            'city': self.city,
-            'location': self.location,
-            'price': str(self.price),
-            'starts_at': self.starts_at.isoformat(),
+            "activity_id": self.activity_id,
+            "name": self.name,
+            "city": self.city,
+            "location": self.location,
+            "price": str(self.price),
+            "starts_at": self.starts_at.isoformat(),
         }
 
     @staticmethod
     def activity_from_dict(data: dict) -> Activity:
         """Build the right subclass from a dictionary, based on its 'type' field."""
-        activity_type: str = data['type']
-        if activity_type == 'GuideTour':
+        activity_type: str = data["type"]
+
+        if activity_type == "GuideTour":
             return GuideTour.to_activity(data)
-        if activity_type == 'Pubcrawl':
+
+        if activity_type == "Pubcrawl":
             return Pubcrawl.to_activity(data)
+
+        if activity_type == "HostEvent":
+            # Local import avoids a circular import: HostEvent extends Activity.
+            from models.host_event import HostEvent
+
+            return HostEvent.to_activity(data)
+
         raise InvalidTypeError(activity_type)
 
 
 class GuideTour(Activity):
-    def __init__(self, name: str, city: str, location: str, price: Decimal | int | str,
-                 starts_at: datetime, tips_included: bool, activity_id: str | None = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        city: str,
+        location: str,
+        price: Decimal | int | str,
+        starts_at: datetime,
+        tips_included: bool,
+        activity_id: str | None = None,
+    ) -> None:
         super().__init__(name, city, location, price, starts_at, activity_id)
         self.tips_included: bool = tips_included
 
     def describe(self) -> str:
-        return f'{super().describe()}\nTips included: {self.tips_included}\n'
+        return f"{super().describe()}\nTips included: {self.tips_included}\n"
 
     def to_dict(self) -> dict:
         data: dict = super().to_dict()
-        data['tips_included'] = self.tips_included
-        data['type'] = 'GuideTour'  # lets activity_from_dict know which class to rebuild
+        data["tips_included"] = self.tips_included
+        data["type"] = "GuideTour"
         return data
 
     @classmethod
     def to_activity(cls, data: dict) -> GuideTour:
-        return cls(data['name'], data['city'], data['location'], price_from_json(data['price']),
-                   _start_from_json(data['starts_at']), data['tips_included'], data.get('activity_id'))
+        return cls(
+            data["name"],
+            data["city"],
+            data["location"],
+            price_from_json(data["price"]),
+            _start_from_json(data["starts_at"]),
+            data["tips_included"],
+            data.get("activity_id"),
+        )
 
 
 class Pubcrawl(Activity):
-    def __init__(self, name: str, city: str, location: str, price: Decimal | int | str,
-                 starts_at: datetime, drinks_included: int, activity_id: str | None = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        city: str,
+        location: str,
+        price: Decimal | int | str,
+        starts_at: datetime,
+        drinks_included: int,
+        activity_id: str | None = None,
+    ) -> None:
         super().__init__(name, city, location, price, starts_at, activity_id)
         self.drinks_included: int = drinks_included
 
     def describe(self) -> str:
-        return f'{super().describe()}\nDrinks included: {self.drinks_included}\n'
+        return f"{super().describe()}\nDrinks included: {self.drinks_included}\n"
 
     def to_dict(self) -> dict:
         data: dict = super().to_dict()
-        data['drinks_included'] = self.drinks_included
-        data['type'] = 'Pubcrawl'
+        data["drinks_included"] = self.drinks_included
+        data["type"] = "Pubcrawl"
         return data
 
     @classmethod
     def to_activity(cls, data: dict) -> Pubcrawl:
-        return cls(data['name'], data['city'], data['location'], price_from_json(data['price']),
-                   _start_from_json(data['starts_at']), data['drinks_included'], data.get('activity_id'))
+        return cls(
+            data["name"],
+            data["city"],
+            data["location"],
+            price_from_json(data["price"]),
+            _start_from_json(data["starts_at"]),
+            data["drinks_included"],
+            data.get("activity_id"),
+        )

@@ -17,6 +17,10 @@ HOST_MIN_TRIPS: int = 5
 HOST_MIN_TOTAL_PAID: Decimal = Decimal("200.00")
 HOST_LANGUAGE: str = "en"
 
+# Maximum capacity for each host event occurrence.
+HOST_EVENT_TOUR_CAPACITY: int = 15
+HOST_EVENT_PUB_CRAWL_CAPACITY: int = 25
+
 # Passwords: scrypt costs about 128 * n * r bytes of memory, which makes guessing slow and expensive.
 PASSWORD_MIN_LENGTH: int = 8
 PASSWORD_MAX_LENGTH: int = 128
