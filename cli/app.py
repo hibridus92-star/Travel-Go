@@ -35,6 +35,7 @@ from exceptions.errors import (
 )
 from models.activity import Activity, GuideTour, Pubcrawl
 from models.activity_reference import ActivityReference
+from models.host_earning import HostEarning
 from models.host_event import HostEvent, HostEventCategory
 from models.host_profile import HostProfile
 from models.host_reference import HostReference
@@ -464,11 +465,19 @@ class App:
                 )
 
             labels: list[str] = []
+            actions: list[Callable[[], None]] = []
 
             if progress.meets_requirements:
                 labels.append("Create a host event")
+                actions.append(self._create_host_event)
 
             labels.append("View my host events")
+            actions.append(self._show_my_host_events)
+
+            # Existing hosts can always review their independent income ledger,
+            # including when they are no longer eligible to create new events.
+            labels.append("View my earnings")
+            actions.append(self._show_my_host_earnings)
 
             choice: int | None = self._menu(
                 "Host event management",
@@ -478,10 +487,7 @@ class App:
             if choice is None:
                 return
 
-            if progress.meets_requirements and choice == 0:
-                self._guarded(self._create_host_event)
-            else:
-                self._guarded(self._show_my_host_events)
+            self._guarded(actions[choice])
 
     def _show_host_profile(self, profile: HostProfile) -> None:
         """Display public host details and a private aggregate of received tips."""
@@ -686,6 +692,104 @@ class App:
                     f"   Price: {_money(event.price)} | "
                     f"Capacity: {event.capacity}"
                 )
+
+        self._wait()
+
+    def _show_my_host_earnings(self) -> None:
+        """Display pending and available income from the host's event ledger."""
+        user: User = self._current_user()
+        now: datetime = self._now()
+
+        all_earnings, unreadable = self._host_earnings.load_all()
+        my_earnings: list[HostEarning] = sorted(
+            [
+                earning
+                for earning in all_earnings
+                if earning.host_id == user.user_id
+            ],
+            key=lambda earning: (earning.event_ends_at, earning.recorded_on),
+        )
+
+        events, unreadable_events = self._host_events.load_all()
+        event_titles: dict[str, str] = {
+            event.event_id: event.title
+            for event in events
+        }
+
+        pending: list[HostEarning] = [
+            earning
+            for earning in my_earnings
+            if not earning.is_available_to_collect(now)
+        ]
+        available: list[HostEarning] = [
+            earning
+            for earning in my_earnings
+            if earning.is_available_to_collect(now)
+        ]
+
+        pending_total: Decimal = sum(
+            (earning.amount for earning in pending),
+            Decimal("0.00"),
+        )
+        available_total: Decimal = sum(
+            (earning.amount for earning in available),
+            Decimal("0.00"),
+        )
+        total_earned: Decimal = pending_total + available_total
+
+        self._say()
+        self._say("--- My host earnings ---")
+
+        if unreadable:
+            self._say(
+                f"Warning: {len(unreadable)} host earning record(s) "
+                "could not be read."
+            )
+
+        if unreadable_events:
+            self._say(
+                f"Warning: {len(unreadable_events)} host event file(s) "
+                "could not be read; some event titles may be unavailable."
+            )
+
+        if not my_earnings:
+            self._say("You do not have any recorded host earnings yet.")
+        else:
+            self._say(f"Pending earnings: {_money(pending_total)}")
+            self._say(f"Available to collect: {_money(available_total)}")
+            self._say(f"Total host earnings: {_money(total_earned)}")
+
+            self._say("Pending event earnings:")
+            if not pending:
+                self._say("  None")
+            else:
+                for earning in pending:
+                    title: str = event_titles.get(
+                        earning.event_id,
+                        "Host event",
+                    )
+                    self._say(
+                        f"  {title} | Ends: "
+                        f"{earning.event_ends_at:%Y-%m-%d %H:%M} | "
+                        f"Participants: {earning.participant_count} | "
+                        f"Amount: {_money(earning.amount)}"
+                    )
+
+            self._say("Available event earnings:")
+            if not available:
+                self._say("  None")
+            else:
+                for earning in available:
+                    title = event_titles.get(
+                        earning.event_id,
+                        "Host event",
+                    )
+                    self._say(
+                        f"  {title} | Ended: "
+                        f"{earning.event_ends_at:%Y-%m-%d %H:%M} | "
+                        f"Participants: {earning.participant_count} | "
+                        f"Amount: {_money(earning.amount)}"
+                    )
 
         self._wait()
 
