@@ -41,19 +41,24 @@ def _validate_category(value: object) -> HostEventCategory:
         ) from None
 
 
-def _validate_end_time(value: object) -> datetime:
-    """Validate a local end datetime without a timezone."""
+def _validate_local_datetime(field: str, value: object) -> datetime:
+    """Validate a local datetime without timezone information."""
     if not isinstance(value, datetime):
         raise InvalidHostEventFieldError(
-            "ends_at", value, "must be a datetime"
+            field, value, "must be a datetime"
         )
 
     if value.tzinfo is not None:
         raise InvalidHostEventFieldError(
-            "ends_at", value, "must not have a timezone"
+            field, value, "must not have a timezone"
         )
 
     return value
+
+
+def _validate_end_time(value: object) -> datetime:
+    """Validate a local end datetime without a timezone."""
+    return _validate_local_datetime("ends_at", value)
 
 
 def _end_from_json(value: object) -> datetime:
@@ -67,6 +72,22 @@ def _end_from_json(value: object) -> datetime:
             ) from None
 
     return _validate_end_time(value)
+
+
+def _cancelled_at_from_json(value: object) -> datetime | None:
+    """Read an optional cancellation timestamp, including legacy files without it."""
+    if value is None:
+        return None
+
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            raise InvalidHostEventFieldError(
+                "cancelled_at", value, "is not a valid ISO date and time"
+            ) from None
+
+    return _validate_local_datetime("cancelled_at", value)
 
 
 def _default_capacity(category: HostEventCategory) -> int:
@@ -104,6 +125,7 @@ class HostEvent(Activity):
         activity_id: str | None = None,
         *,
         _capacity: int | None = None,
+        cancelled_at: datetime | None = None,
     ) -> None:
         validated_description: str = _validate_event_text(
             "description", description
@@ -112,6 +134,11 @@ class HostEvent(Activity):
         validated_location: str = _validate_event_text("location", location)
         validated_category: HostEventCategory = _validate_category(category)
         validated_end: datetime = _validate_end_time(ends_at)
+        validated_cancelled_at: datetime | None = (
+            None
+            if cancelled_at is None
+            else _validate_local_datetime("cancelled_at", cancelled_at)
+        )
 
         if not is_safe_id(host_id):
             raise InvalidHostEventFieldError(
@@ -152,6 +179,7 @@ class HostEvent(Activity):
         self._ends_at: datetime = validated_end
         self._host_id: str = host_id
         self._capacity: int = capacity
+        self._cancelled_at: datetime | None = validated_cancelled_at
 
     @property
     def title(self) -> str:
@@ -188,14 +216,36 @@ class HostEvent(Activity):
         """The capacity frozen for this occurrence when it was created."""
         return self._capacity
 
+    @property
+    def is_cancelled(self) -> bool:
+        """Whether this occurrence has been cancelled by its host."""
+        return self._cancelled_at is not None
+
+    @property
+    def cancelled_at(self) -> datetime | None:
+        """The local date and time when the occurrence was cancelled, if any."""
+        return self._cancelled_at
+
+    def mark_cancelled(self, cancelled_at: datetime) -> None:
+        """Mark this occurrence cancelled while preserving its original data."""
+        self._cancelled_at = _validate_local_datetime(
+            "cancelled_at", cancelled_at
+        )
+
     def describe(self) -> str:
+        cancellation: str = (
+            f"\nCancelled: {self.cancelled_at:%Y-%m-%d %H:%M}"
+            if self.cancelled_at is not None
+            else ""
+        )
         return (
             f"{super().describe()}"
             f"\nDescription: {self.description}"
             f"\nCountry: {self.country}"
             f"\nCategory: {self.category.value}"
             f"\nEnds: {self.ends_at:%Y-%m-%d %H:%M}"
-            f"\nCapacity: {self.capacity}\n"
+            f"\nCapacity: {self.capacity}"
+            f"{cancellation}\n"
         )
 
     def to_dict(self) -> dict:
@@ -212,6 +262,10 @@ class HostEvent(Activity):
                 "capacity": self.capacity,
             }
         )
+        # Keep active-event JSON compatible with files and tests written
+        # before cancellation support was introduced.
+        if self.cancelled_at is not None:
+            data["cancelled_at"] = self.cancelled_at.isoformat()
         return data
 
     @classmethod
@@ -230,4 +284,5 @@ class HostEvent(Activity):
             host_id=data["host_id"],
             activity_id=data.get("activity_id"),
             _capacity=data.get("capacity"),
+            cancelled_at=_cancelled_at_from_json(data.get("cancelled_at")),
         )

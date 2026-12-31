@@ -70,10 +70,11 @@ def available_host_events(
     trip: Trip,
     events: HostEventRepository,
 ) -> list[HostEvent]:
-    """Return saved host event occurrences that fit this trip.
+    """Return active saved host event occurrences that fit this trip.
 
     Events hosted by an existing participant, already added to the trip,
-    in another city or outside the trip dates are not offered.
+    in another city or outside the trip dates are not offered. Cancelled
+    occurrences remain persisted for history but are not bookable.
     """
     saved_events, _unreadable = events.load_all()
 
@@ -85,7 +86,8 @@ def available_host_events(
     fitting: list[HostEvent] = [
         event
         for event in saved_events
-        if event.event_id not in already_in_trip
+        if not event.is_cancelled
+        and event.event_id not in already_in_trip
         and event.host_id not in participants
         and event.city.strip().casefold() == trip.destination.strip().casefold()
         and trip.fits_dates(event)
@@ -99,8 +101,12 @@ def add_host_event_to_trip(
     event_id: str,
     events: HostEventRepository,
 ) -> HostEvent:
-    """Add a previously saved host event occurrence to a draft trip."""
+    """Add an active saved host event occurrence to a draft trip."""
     event: HostEvent = events.load(event_id)
+    if event.is_cancelled:
+        raise TripError(
+            f"Host event occurrence {event_id!r} has been cancelled and cannot be added."
+        )
     trip.add_activity(event)
     return event
 

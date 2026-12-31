@@ -57,7 +57,10 @@ from services.event_reference_service import (
 )
 from services.host_event_capacity_service import add_participant_with_capacity
 from services.host_profile_service import create_host_profile
-from services.host_event_service import create_host_event_occurrences
+from services.host_event_service import (
+    cancel_host_event_occurrence,
+    create_host_event_occurrences,
+)
 from services.input_parsing import (
     clean_text,
     parse_birth_date,
@@ -479,6 +482,11 @@ class App:
             labels.append("View my earnings")
             actions.append(self._show_my_host_earnings)
 
+            # Cancelling an occurrence does not require current host eligibility.
+            # The cancellation service independently checks ownership and bookings.
+            labels.append("Cancel a future host event occurrence")
+            actions.append(self._cancel_host_event)
+
             choice: int | None = self._menu(
                 "Host event management",
                 labels,
@@ -692,7 +700,87 @@ class App:
                     f"   Price: {_money(event.price)} | "
                     f"Capacity: {event.capacity}"
                 )
+                if event.is_cancelled:
+                    status: str = (
+                        f"Cancelled on {event.cancelled_at:%Y-%m-%d %H:%M}"
+                    )
+                elif event.ends_at <= self._now():
+                    status = "Completed"
+                else:
+                    status = "Upcoming"
+                self._say(f"   Status: {status}")
 
+        self._wait()
+
+    def _cancel_host_event(self) -> None:
+        """Cancel one future occurrence that has no confirmed bookings."""
+        user: User = self._current_user()
+        now: datetime = self._now()
+        events, unreadable = self._host_events.load_all()
+
+        cancellable_events: list[HostEvent] = sorted(
+            [
+                event
+                for event in events
+                if event.host_id == user.user_id
+                and not event.is_cancelled
+                and event.starts_at > now
+            ],
+            key=lambda event: event.starts_at,
+        )
+
+        self._say()
+        self._say("--- Cancel a future host event occurrence ---")
+
+        if unreadable:
+            self._say(
+                f"Warning: {len(unreadable)} saved host event file(s) "
+                "could not be read."
+            )
+
+        if not cancellable_events:
+            self._say("You have no future host event occurrences available to cancel.")
+            self._wait()
+            return
+
+        labels: list[str] = [
+            (
+                f"{event.starts_at:%Y-%m-%d %H:%M} | "
+                f"{event.title} | {event.city}, {event.country}"
+            )
+            for event in cancellable_events
+        ]
+
+        choice: int | None = self._menu(
+            "Choose an occurrence to cancel",
+            labels,
+        )
+
+        if choice is None:
+            return
+
+        selected_event: HostEvent = cancellable_events[choice]
+        confirmed: bool = self._ask_yes_no(
+            f"Cancel '{selected_event.title}' on "
+            f"{selected_event.starts_at:%Y-%m-%d %H:%M}? (yes/no): "
+        )
+
+        if not confirmed:
+            self._say("Cancellation aborted.")
+            return
+
+        cancelled_event: HostEvent = cancel_host_event_occurrence(
+            events=self._host_events,
+            trips=self._trips,
+            host=user,
+            event_id=selected_event.event_id,
+            now=now,
+        )
+
+        self._say(
+            f"Host event occurrence '{cancelled_event.title}' "
+            "has been cancelled."
+        )
         self._wait()
 
     def _show_my_host_earnings(self) -> None:

@@ -96,6 +96,15 @@ def check_host_event_capacity_for_trip(
                 f"the saved event occurrence is unavailable: {error}",
             ) from None
 
+        # A cancelled occurrence cannot be purchased from a draft trip that
+        # still contains an older snapshot of the event.
+        if canonical_event.is_cancelled:
+            raise HostEventCapacityCheckError(
+                event.event_id,
+                trip.trip_id,
+                "the saved host event occurrence has been cancelled and cannot be purchased",
+            )
+
         # The trip must use the exact occurrence data saved in the event
         # repository. This protects its frozen price, capacity and identity.
         if event.to_dict() != canonical_event.to_dict():

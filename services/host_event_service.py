@@ -14,6 +14,8 @@ from models.host_profile import HostProfile
 from models.money import parse_price
 from models.user import User
 from repositories.host_event_repository import HostEventRepository
+from repositories.trip_repository import TripRepository
+from services.host_event_capacity_service import confirmed_participant_count
 from services.profile_service import host_progress
 
 
@@ -201,3 +203,63 @@ def create_host_event_occurrences(
         events.save(occurrence)
 
     return occurrences
+
+
+def cancel_host_event_occurrence(
+    events: HostEventRepository,
+    trips: TripRepository,
+    host: User,
+    event_id: str,
+    now: datetime,
+) -> HostEvent:
+    """Cancel one future occurrence that has no confirmed trip purchases.
+
+    The occurrence remains in its repository with a cancellation timestamp,
+    preserving its identity and history. Draft trips that already contain a
+    snapshot of the occurrence will be prevented from purchasing it by the
+    global host-event capacity check.
+
+    Host eligibility is deliberately not rechecked: an existing host may
+    still manage or cancel their previously created occurrences after losing
+    eligibility to create new events.
+    """
+    cancellation_time: datetime = _validate_local_datetime("now", now)
+    event: HostEvent = events.load(event_id)
+
+    if event.host_id != host.user_id:
+        raise InvalidHostEventFieldError(
+            "host_id",
+            host.user_id,
+            "only the host who created this occurrence can cancel it",
+        )
+
+    if event.is_cancelled:
+        raise InvalidHostEventFieldError(
+            "event_id", event_id, "this occurrence has already been cancelled"
+        )
+
+    if cancellation_time >= event.starts_at:
+        raise InvalidHostEventFieldError(
+            "starts_at",
+            event.starts_at,
+            "an occurrence can only be cancelled before it starts",
+        )
+
+    confirmed_participants: int = confirmed_participant_count(
+        event.event_id,
+        trips,
+    )
+
+    if confirmed_participants > 0:
+        raise InvalidHostEventFieldError(
+            "event_id",
+            event_id,
+            (
+                "cannot be cancelled because it already has "
+                f"{confirmed_participants} participant seat(s) in confirmed purchases"
+            ),
+        )
+
+    event.mark_cancelled(cancellation_time)
+    events.save(event)
+    return event
