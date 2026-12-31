@@ -26,10 +26,13 @@ from exceptions.errors import (
     HostProfileError,
 )
 from models.activity import Activity, GuideTour, Pubcrawl
+from models.host_event import HostEvent
+from models.host_profile import HostProfile
 from models.trip import Trip, TripStatus
 from models.user import USERS_DIR, User
 from models.voucher import Voucher
 from repositories.activity_catalog import ActivityCatalog
+from repositories.host_event_repository import HostEventRepository
 from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
 from repositories.voucher_repository import VoucherRepository
@@ -48,14 +51,13 @@ from services.purchase_service import DiscountLimits, PurchaseReceipt, discount_
 from services.voucher_service import find_voucher, issue_voucher, vouchers_issued_by
 from services.trip_planning_service import (
     available_activities,
+    available_host_events,
     candidate_participants,
     catalog_dates,
     find_trips_of,
     start_trip,
 )
 from services.trip_service import participant_names
-
-from models.host_profile import HostProfile
 from services.host_profile_service import create_host_profile
 
 # Errors that mean "that did not work, try something else", not "the program is broken"
@@ -91,8 +93,17 @@ def _activity_line(activity: Activity) -> str:
 
 
 class App:
-    def __init__(self, console: Console, users_directory: str, trips: TripRepository,
-                 vouchers: VoucherRepository, catalog: ActivityCatalog, today: date) -> None:
+    def __init__(
+        self,
+        console: Console,
+        users_directory: str,
+        trips: TripRepository,
+        vouchers: VoucherRepository,
+        catalog: ActivityCatalog,
+        today: date,
+        *,
+        host_events: HostEventRepository | None = None,
+    ) -> None:
         self._console: Console = console
         self._users_directory: str = users_directory
         self._users: UserRepository = UserRepository(users_directory)
@@ -100,6 +111,11 @@ class App:
         self._vouchers: VoucherRepository = vouchers
         self._catalog: ActivityCatalog = catalog
         self._today: date = today  # given from outside, so the application can be tested on any day
+        self._host_events: HostEventRepository = (
+            host_events
+            if host_events is not None
+            else HostEventRepository()
+        )
         self._user: User | None = None
 
     # --- small helpers ------------------------------------------------------
@@ -465,24 +481,55 @@ class App:
             self._say(f"Amount paid: {_money(trip.amount_paid)}")
 
     def _trip_screen(self, trip: Trip) -> None:
+        """Display a trip and offer the actions available to its participants."""
         user: User = self._current_user()
+
         while True:
             self._show_trip(trip)
+
             if trip.status is TripStatus.PURCHASED:
                 self._say("This trip is purchased and cannot be changed.")
                 self._wait()
                 return
-            labels: list[str] = ["Add an activity", "Remove an activity", "Add a participant", "Remove a participant"]
+
+            labels: list[str] = [
+                "Add an activity",
+                "Remove an activity",
+                "Add a participant",
+                "Remove a participant",
+            ]
+
+            handlers: list[Callable[[Trip], None]] = [
+                self._add_activity,
+                self._remove_activity,
+                self._add_participant,
+                self._remove_participant,
+            ]
+
+            # Only the owner can purchase the trip.
+            # Keep this option in position 5 to preserve existing menu scripts.
             if trip.owner_id == user.user_id:
                 labels.append("Purchase this trip")
-            choice: int | None = self._menu("What do you want to do?", labels)
+                handlers.append(self._purchase)
+
+            # All participants can access this option, although only activities
+            # hosted by someone outside the trip will be available.
+            labels.append("Add a host event")
+            handlers.append(self._add_host_event)
+
+            choice: int | None = self._menu(
+                "What do you want to do?",
+                labels,
+            )
+
             if choice is None:
                 return
-            handlers: list[Callable[[Trip], None]] = [
-                self._add_activity, self._remove_activity, self._add_participant,
-                self._remove_participant, self._purchase,
-            ]
-            self._guarded(lambda: handlers[choice](trip))
+
+            selected_action: Callable[[Trip], None] = handlers[choice]
+
+            self._guarded(
+                lambda: selected_action(trip)
+            )
 
     def _add_activity(self, trip: Trip) -> None:
         options: list[Activity] = available_activities(trip, self._catalog)
@@ -495,6 +542,62 @@ class App:
         add_activity_checked(trip, options[choice], self._users)
         self._trips.save(trip)
         self._say(f"Added: {options[choice].name}.")
+
+    def _add_host_event(self, trip: Trip) -> None:
+        """Display available host events and add the selected occurrence to a trip."""
+
+        # Ask the planning service for events matching this trip.
+        options: list[HostEvent] = available_host_events(
+            trip,
+            self._host_events,
+        )
+
+        if not options:
+            self._say(
+                "There are no saved host events available "
+                "in this city for these dates."
+            )
+            return
+
+        # Build one menu entry for each available event occurrence.
+        labels: list[str] = []
+
+        for event in options:
+            category_name: str = event.category.value.replace("_", " ")
+
+            label: str = (
+                f"{event.starts_at:%Y-%m-%d %H:%M} | "
+                f"{event.title} ({category_name}) | "
+                f"{event.city}, {event.country} | "
+                f"{event.location} | "
+                f"{_money(event.price)}"
+            )
+
+            labels.append(label)
+
+        choice: int | None = self._menu(
+            "Add a host event",
+            labels,
+        )
+
+        if choice is None:
+            return
+
+        selected_event: HostEvent = options[choice]
+
+        # Validate age restrictions for every participant before adding the event.
+        add_activity_checked(
+            trip,
+            selected_event,
+            self._users,
+        )
+
+        # Persist the updated draft trip.
+        self._trips.save(trip)
+
+        self._say(
+            f"Added host event: {selected_event.title}."
+        )
 
     def _remove_activity(self, trip: Trip) -> None:
         activities: list[Activity] = trip.activities
