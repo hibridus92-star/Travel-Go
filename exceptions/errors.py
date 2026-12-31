@@ -755,3 +755,98 @@ class InvalidEventReferenceFileError(EventReferenceStorageError):
         super().__init__(
             f"Invalid event reference file, field '{field}': {reason}."
         )
+
+class TipError(Exception):
+    """Base exception for tip operations."""
+
+
+class InvalidTipError(TipError):
+    """Raised when a tip contains invalid data."""
+
+    def __init__(self, field: str, value: object, reason: str) -> None:
+        self.field: str = field
+        self.value: object = value
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid tip field '{field}' with value {value!r}: {reason}."
+        )
+
+
+class TipAmountNotAllowedError(TipError):
+    """Raised when a tip amount is not one of the configured amounts."""
+
+    def __init__(self, amount: object, allowed: tuple) -> None:
+        self.amount: object = amount
+        self.allowed: tuple = allowed
+        super().__init__(
+            f"Tip amount {amount!r} is not allowed. "
+            f"Allowed amounts are: {', '.join(str(value) for value in allowed)}."
+        )
+
+
+class TipNotEligibleError(TipError):
+    """Raised when a participant cannot tip the host of an event."""
+
+    def __init__(self, tipper_id: str, event_id: str, reason: str) -> None:
+        self.tipper_id: str = tipper_id
+        self.event_id: str = event_id
+        self.reason: str = reason
+        super().__init__(
+            f"User {tipper_id!r} cannot tip for event {event_id!r}: {reason}."
+        )
+
+
+class DuplicateTipError(TipError):
+    """Raised when a participant tries to tip the same occurrence twice."""
+
+    def __init__(self, event_id: str, tipper_id: str) -> None:
+        self.event_id: str = event_id
+        self.tipper_id: str = tipper_id
+        super().__init__(
+            f"User {tipper_id!r} has already tipped for event {event_id!r}."
+        )
+
+
+class TipStorageError(Exception):
+    """Base exception for tip persistence problems."""
+
+
+class TipNotFoundError(TipStorageError):
+    """Raised when a tip does not exist."""
+
+    def __init__(self, tip_id: str) -> None:
+        self.tip_id: str = tip_id
+        super().__init__(f"No tip with ID {tip_id!r}.")
+
+
+class InvalidTipIdError(TipStorageError):
+    """Raised when a tip ID cannot safely be used as a file name."""
+
+    def __init__(self, tip_id: object) -> None:
+        self.tip_id: object = tip_id
+        super().__init__(
+            f"Invalid tip ID {tip_id!r}: "
+            "only letters, digits, '-' and '_' are allowed."
+        )
+
+
+class InvalidTipFileError(TipStorageError):
+    """Raised when a saved tip file cannot be read."""
+
+    def __init__(self, field: str, reason: str) -> None:
+        self.field: str = field
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid tip file, field '{field}': {reason}."
+        )
+
+class TipEventNotEligibleError(TipError):
+    """Raised when an event does not meet the requirements for a tip."""
+
+    def __init__(self, tipper_id: str, event_id: str, reason: str) -> None:
+        self.tipper_id: str = tipper_id
+        self.event_id: str = event_id
+        self.reason: str = reason
+        super().__init__(
+            f"User {tipper_id!r} cannot tip for event {event_id!r}: {reason}."
+        )

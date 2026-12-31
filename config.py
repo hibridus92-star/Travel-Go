@@ -63,3 +63,13 @@ NEW_USER_MAX_DAYS: int = 30
 
 # Percentage of the original host event price paid to the host.
 HOST_EVENT_HOST_SHARE_PERCENT: int = 75
+
+# Allowed host tip amounts.
+HOST_TIP_ALLOWED_AMOUNTS: tuple[Decimal, ...] = (
+    Decimal("5.00"),
+    Decimal("10.00"),
+)
+
+# Host and platform shares of each tip.
+HOST_TIP_HOST_SHARE_PERCENT: int = 80
+HOST_TIP_PLATFORM_SHARE_PERCENT: int = 20
