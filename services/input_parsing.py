@@ -2,7 +2,7 @@
 
 The console and any future interface share these rules, so none of them lives in the interface.
 """
-from datetime import date
+from datetime import date, datetime
 
 from exceptions.errors import InvalidInputError, InvalidPasswordError
 from models.password import check_password_rules
@@ -22,6 +22,40 @@ def parse_iso_date(field: str, text: str) -> date:
         return date.fromisoformat(text.strip())
     except ValueError:
         raise InvalidInputError(field, f"'{text.strip()}' is not a date, write it as YYYY-MM-DD") from None
+
+
+def parse_local_datetime(field: str, text: str) -> datetime:
+    """Read a local date and time written as YYYY-MM-DD HH:MM.
+
+    Timezone information and seconds are not accepted. The returned datetime
+    is naive and represents the local time at the event destination.
+    """
+    cleaned: str = text.strip()
+    expected_format: str = "%Y-%m-%d %H:%M"
+
+    try:
+        parsed: datetime = datetime.strptime(cleaned, expected_format)
+    except ValueError:
+        raise InvalidInputError(
+            field,
+            (
+                f"'{cleaned}' is not a valid date and time. "
+                "Write it as YYYY-MM-DD HH:MM using local time without a timezone."
+            ),
+        ) from None
+
+    # strptime accepts some non-zero-padded values. The round-trip check
+    # requires the exact format documented in the prompt.
+    if parsed.strftime(expected_format) != cleaned:
+        raise InvalidInputError(
+            field,
+            (
+                f"'{cleaned}' is not a valid date and time. "
+                "Write it as YYYY-MM-DD HH:MM using local time without a timezone."
+            ),
+        )
+
+    return parsed
 
 
 def check_birth_date(birth_date: date, today: date) -> date:
