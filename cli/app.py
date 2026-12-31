@@ -5,7 +5,7 @@ and models/, so a different interface can reuse all of it.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Callable, TypeVar
 
 import config
@@ -15,6 +15,8 @@ from exceptions.errors import (
     AuthenticationError,
     CatalogError,
     DiscountError,
+    EventReferenceError,
+    EventReferenceStorageError,
     HostEarningError,
     HostEarningStorageError,
     HostEventStorageError,
@@ -29,31 +31,49 @@ from exceptions.errors import (
     VoucherStorageError,
 )
 from models.activity import Activity, GuideTour, Pubcrawl
+from models.activity_reference import ActivityReference
 from models.host_event import HostEvent, HostEventCategory
 from models.host_profile import HostProfile
+from models.host_reference import HostReference
 from models.trip import Trip, TripStatus
 from models.user import USERS_DIR, User
 from models.voucher import Voucher
 from repositories.activity_catalog import ActivityCatalog
+from repositories.event_reference_repository import EventReferenceRepository
 from repositories.host_earning_repository import HostEarningRepository
 from repositories.host_event_repository import HostEventRepository
 from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
 from repositories.voucher_repository import VoucherRepository
 from services.age_check_service import add_activity_checked
+from services.event_reference_service import (
+    publish_activity_reference,
+    publish_host_reference,
+)
 from services.host_event_capacity_service import add_participant_with_capacity
 from services.input_parsing import (
     clean_text,
     parse_birth_date,
     parse_iso_date,
     parse_languages,
+    parse_local_datetime,
     parse_new_password,
     parse_points,
     parse_trip_start,
-    parse_local_datetime,
 )
-from services.profile_service import HostProgress, create_profile, host_progress, log_in, set_first_password
-from services.purchase_service import DiscountLimits, PurchaseReceipt, discount_limits, purchase_and_save
+from services.profile_service import (
+    HostProgress,
+    create_profile,
+    host_progress,
+    log_in,
+    set_first_password,
+)
+from services.purchase_service import (
+    DiscountLimits,
+    PurchaseReceipt,
+    discount_limits,
+    purchase_and_save,
+)
 from services.voucher_service import find_voucher, issue_voucher, vouchers_issued_by
 from services.trip_planning_service import (
     available_activities,
@@ -74,6 +94,8 @@ EXPECTED_ERRORS = (
     AuthenticationError,
     CatalogError,
     DiscountError,
+    EventReferenceError,
+    EventReferenceStorageError,
     HostEarningError,
     HostEarningStorageError,
     HostEventStorageError,
@@ -112,6 +134,27 @@ def _activity_line(activity: Activity) -> str:
     return f"{activity.starts_at:%Y-%m-%d %H:%M} | {activity.name} ({_kind(activity)}) | {_money(activity.price)}"
 
 
+def _parse_reference_stars(text: str) -> int:
+    """Parse a whole-number activity rating from one to five."""
+    try:
+        stars: int = int(text.strip())
+    except ValueError:
+        raise InvalidInputError(
+            "Stars",
+            text,
+            "enter a whole number from 1 to 5",
+        )
+
+    if not 1 <= stars <= 5:
+        raise InvalidInputError(
+            "Stars",
+            text,
+            "enter a whole number from 1 to 5",
+        )
+
+    return stars
+
+
 class App:
     def __init__(
         self,
@@ -124,6 +167,8 @@ class App:
         *,
         host_events: HostEventRepository | None = None,
         host_earnings: HostEarningRepository | None = None,
+        event_references: EventReferenceRepository | None = None,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
         self._console: Console = console
         self._users_directory: str = users_directory
@@ -141,6 +186,16 @@ class App:
             host_earnings
             if host_earnings is not None
             else HostEarningRepository()
+        )
+        self._event_references: EventReferenceRepository = (
+            event_references
+            if event_references is not None
+            else EventReferenceRepository()
+        )
+        self._now: Callable[[], datetime] = (
+            now
+            if now is not None
+            else datetime.now
         )
         self._user: User | None = None
 
@@ -185,6 +240,19 @@ class App:
     def _current_user(self) -> User:
         assert self._user is not None  # the menus below are only reachable after choosing a profile
         return self._user
+
+    def _ask_yes_no(self, prompt: str) -> bool:
+        """Ask for an explicit yes/no answer."""
+        while True:
+            answer: str = self._console.ask(prompt).strip().lower()
+
+            if answer in ("yes", "y"):
+                return True
+
+            if answer in ("no", "n"):
+                return False
+
+            self._say("Please answer yes or no.")
 
     # --- start ---------------------------------------------------------------
 
@@ -727,6 +795,170 @@ class App:
         if trip.amount_paid is not None:
             self._say(f"Amount paid: {_money(trip.amount_paid)}")
 
+    def _reference_actions_for_event(
+        self,
+        event: HostEvent,
+        author_id: str,
+    ) -> list[str]:
+        """Return the reference actions this participant has not used for this event."""
+        references = self._event_references.list_for_event(event.event_id)
+
+        activity_already_published: bool = any(
+            isinstance(reference, ActivityReference)
+            and reference.author_id == author_id
+            for reference in references
+        )
+
+        host_already_published: bool = any(
+            isinstance(reference, HostReference)
+            and reference.author_id == author_id
+            for reference in references
+        )
+
+        actions: list[str] = []
+
+        if not activity_already_published:
+            actions.append("Rate the activity")
+
+        if not host_already_published:
+            actions.append("Review the host")
+
+        return actions
+
+    def _reviewable_host_events(self, trip: Trip) -> list[HostEvent]:
+        """Find finished host events in a purchased trip that still need a reference."""
+        user: User = self._current_user()
+        now: datetime = self._now()
+
+        # A trip contains a snapshot of its activities. Only offer references for
+        # occurrences that still exist in the independent host-event repository.
+        saved_events, _ = self._host_events.load_all()
+        saved_event_ids: set[str] = {
+            event.event_id
+            for event in saved_events
+        }
+
+        reviewable: list[HostEvent] = []
+
+        for activity in trip.activities:
+            if not isinstance(activity, HostEvent):
+                continue
+
+            if activity.event_id not in saved_event_ids:
+                continue
+
+            if activity.host_id == user.user_id:
+                continue
+
+            if activity.ends_at > now:
+                continue
+
+            if self._reference_actions_for_event(activity, user.user_id):
+                reviewable.append(activity)
+
+        return sorted(
+            reviewable,
+            key=lambda event: (event.ends_at, event.title.casefold()),
+        )
+
+    def _manage_event_references(
+        self,
+        trip: Trip,
+        event: HostEvent,
+    ) -> None:
+        """Offer the reference types that remain available for one completed occurrence."""
+        user: User = self._current_user()
+
+        actions: list[str] = self._reference_actions_for_event(
+            event,
+            user.user_id,
+        )
+
+        if not actions:
+            self._say("You have already published all available references for this event.")
+            return
+
+        choice: int | None = self._menu(
+            f"References for {event.title}",
+            actions,
+        )
+
+        if choice is None:
+            return
+
+        if actions[choice] == "Rate the activity":
+            self._guarded(
+                lambda: self._publish_activity_reference(trip, event)
+            )
+        else:
+            self._guarded(
+                lambda: self._publish_host_reference(trip, event)
+            )
+
+    def _publish_activity_reference(
+        self,
+        trip: Trip,
+        event: HostEvent,
+    ) -> None:
+        """Collect and publish the participant's activity rating."""
+        user: User = self._current_user()
+
+        stars: int = self._ask_valid(
+            "Activity rating (1-5 stars): ",
+            _parse_reference_stars,
+        )
+
+        opinion: str = self._ask_valid(
+            "Your opinion about the activity: ",
+            lambda text: clean_text("Opinion", text),
+        )
+
+        publish_activity_reference(
+            trips=self._trips,
+            events=self._host_events,
+            references=self._event_references,
+            trip_id=trip.trip_id,
+            event_id=event.event_id,
+            author_id=user.user_id,
+            stars=stars,
+            opinion=opinion,
+            now=self._now(),
+        )
+
+        self._say("Your activity reference has been published.")
+
+    def _publish_host_reference(
+        self,
+        trip: Trip,
+        event: HostEvent,
+    ) -> None:
+        """Collect and publish the participant's positive or negative host reference."""
+        user: User = self._current_user()
+
+        is_positive: bool = self._ask_yes_no(
+            "Was your experience with the host positive? (yes/no): "
+        )
+
+        opinion: str = self._ask_valid(
+            "Your opinion about the host: ",
+            lambda text: clean_text("Opinion", text),
+        )
+
+        publish_host_reference(
+            trips=self._trips,
+            events=self._host_events,
+            references=self._event_references,
+            users=self._users,
+            trip_id=trip.trip_id,
+            event_id=event.event_id,
+            author_id=user.user_id,
+            is_positive=is_positive,
+            opinion=opinion,
+            now=self._now(),
+        )
+
+        self._say("Your host reference has been published.")
+
     def _trip_screen(self, trip: Trip) -> None:
         """Display a trip and offer the actions available to its participants."""
         user: User = self._current_user()
@@ -736,8 +968,40 @@ class App:
 
             if trip.status is TripStatus.PURCHASED:
                 self._say("This trip is purchased and cannot be changed.")
-                self._wait()
-                return
+
+                reviewable_events: list[HostEvent] = self._reviewable_host_events(trip)
+
+                if not reviewable_events:
+                    self._say(
+                        "There are no completed host events to reference right now."
+                    )
+                    self._wait()
+                    return
+
+                labels: list[str] = [
+                    (
+                        f"{event.ends_at:%Y-%m-%d %H:%M} | "
+                        f"{event.title} | {event.city}"
+                    )
+                    for event in reviewable_events
+                ]
+
+                choice: int | None = self._menu(
+                    "Completed host events",
+                    labels,
+                    "Back to my trips",
+                )
+
+                if choice is None:
+                    return
+
+                self._manage_event_references(
+                    trip,
+                    reviewable_events[choice],
+                )
+
+                # Refresh the available references after every publication.
+                continue
 
             labels: list[str] = [
                 "Add an activity",
@@ -764,7 +1028,7 @@ class App:
             labels.append("Add a host event")
             handlers.append(self._add_host_event)
 
-            choice: int | None = self._menu(
+            choice = self._menu(
                 "What do you want to do?",
                 labels,
             )
