@@ -668,3 +668,90 @@ class HostEarningAlreadyExistsError(HostEarningError):
         super().__init__(
             f"Host earning {earning_id!r} already exists with different data."
         )
+
+class EventReferenceError(Exception):
+    """Base exception for event reference operations."""
+
+
+class InvalidEventReferenceError(EventReferenceError):
+    """Raised when an event reference contains invalid data."""
+
+    def __init__(self, field: str, value: object, reason: str) -> None:
+        self.field: str = field
+        self.value: object = value
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid event reference field '{field}' with value {value!r}: {reason}."
+        )
+
+
+class DuplicateEventReferenceError(EventReferenceError):
+    """Raised when a participant tries to publish a reference twice."""
+
+    def __init__(self, event_id: str, author_id: str, reference_type: str) -> None:
+        self.event_id: str = event_id
+        self.author_id: str = author_id
+        self.reference_type: str = reference_type
+        super().__init__(
+            f"User {author_id!r} has already published a {reference_type} "
+            f"reference for event {event_id!r}."
+        )
+
+
+class EventNotFinishedError(EventReferenceError):
+    """Raised when someone tries to reference an event before it has finished."""
+
+    def __init__(self, event_id: str, ends_at: object, current_time: object) -> None:
+        self.event_id: str = event_id
+        self.ends_at: object = ends_at
+        self.current_time: object = current_time
+        super().__init__(
+            f"Event {event_id!r} has not finished yet "
+            f"(ends at {ends_at}, current time is {current_time})."
+        )
+
+
+class EventReferenceNotEligibleError(EventReferenceError):
+    """Raised when a user is not allowed to publish a reference for an event."""
+
+    def __init__(self, user_id: str, event_id: str, reason: str) -> None:
+        self.user_id: str = user_id
+        self.event_id: str = event_id
+        self.reason: str = reason
+        super().__init__(
+            f"User {user_id!r} cannot reference event {event_id!r}: {reason}."
+        )
+
+
+class EventReferenceStorageError(Exception):
+    """Base exception for event reference storage problems."""
+
+
+class EventReferenceNotFoundError(EventReferenceStorageError):
+    """Raised when an event reference does not exist."""
+
+    def __init__(self, reference_id: str) -> None:
+        self.reference_id: str = reference_id
+        super().__init__(f"No event reference with ID {reference_id!r}.")
+
+
+class InvalidEventReferenceIdError(EventReferenceStorageError):
+    """Raised when a reference ID cannot safely be used as a file name."""
+
+    def __init__(self, reference_id: object) -> None:
+        self.reference_id: object = reference_id
+        super().__init__(
+            f"Invalid event reference ID {reference_id!r}: "
+            "only letters, digits, '-' and '_' are allowed."
+        )
+
+
+class InvalidEventReferenceFileError(EventReferenceStorageError):
+    """Raised when a saved event reference file cannot be read."""
+
+    def __init__(self, field: str, reason: str) -> None:
+        self.field: str = field
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid event reference file, field '{field}': {reason}."
+        )
