@@ -26,6 +26,7 @@ from repositories.activity_catalog import ActivityCatalog
 from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
 from repositories.voucher_repository import VoucherRepository
+from services.host_profile_service import create_host_profile
 
 PASSWORD: str = "pass-1234"
 CREATE_ANA: list = ["1", "Ana", "Lopez", "2000-03-10", "Murcia", "Spain", "es, en", PASSWORD, PASSWORD]
@@ -757,3 +758,93 @@ def test_someone_who_turns_18_before_the_activity_can_join_it(
     assert "Added: Sunset Bar Hop." in session.transcript
     (trip_id,) = trips_repo.list_ids()
     assert pablo.user_id in trips_repo.load(trip_id).participant_ids
+
+# --- host profile ---------------------------------------------------------
+
+
+def test_host_profile_option_is_added_after_my_vouchers(
+    run_app: RunApp,
+    add_profile: AddProfile,
+) -> None:
+    add_profile("Ana")
+
+    session = run_app([*login(), "0"])
+
+    main_menu = menu_block(session.transcript, "Main menu (Ana)")
+
+    assert "6. My vouchers" in main_menu
+    assert "7. Host profile" in main_menu
+    assert session.unused_answers == []
+
+
+def test_an_eligible_user_can_create_a_host_profile_from_the_main_menu(
+    run_app: RunApp,
+    add_profile: AddProfile,
+    users_repo: UserRepository,
+) -> None:
+    ana: User = add_profile("Ana")
+
+    for _ in range(5):
+        ana.record_purchase("40.00")
+
+    users_repo.save(ana)
+
+    session = run_app(
+        [*login(), "7", "AnaTravels", "", "0"]
+    )
+
+    saved_user: User = users_repo.load(ana.user_id)
+    profile = saved_user.host_profile
+
+    assert profile is not None
+    assert profile.public_name == "Ana Test"
+    assert profile.nickname == "AnaTravels"
+    assert profile.city == "Madrid"
+    assert profile.country == "Spain"
+    assert profile.languages == ["es", "en"]
+
+    assert "Host profile created successfully." in session.transcript
+    assert "Host rating: 0 stars" in session.transcript
+    assert session.unused_answers == []
+
+
+def test_an_ineligible_user_cannot_create_a_host_profile_from_the_cli(
+    run_app: RunApp,
+    add_profile: AddProfile,
+    users_repo: UserRepository,
+) -> None:
+    ana: User = add_profile("Ana")
+
+    session = run_app([*login(), "7", "", "0"])
+
+    saved_user: User = users_repo.load(ana.user_id)
+
+    assert saved_user.host_profile is None
+    assert "You do not yet meet the requirements to become a host." in session.transcript
+    assert "Choose your host nickname:" not in session.transcript
+    assert session.unused_answers == []
+
+
+def test_an_existing_host_profile_is_displayed_without_creating_another(
+    run_app: RunApp,
+    add_profile: AddProfile,
+    users_repo: UserRepository,
+) -> None:
+    ana: User = add_profile("Ana")
+
+    for _ in range(5):
+        ana.record_purchase("40.00")
+
+    users_repo.save(ana)
+    original = create_host_profile(users_repo, ana, "AnaTravels")
+
+    session = run_app([*login(), "7", "", "0"])
+
+    saved_user: User = users_repo.load(ana.user_id)
+
+    assert saved_user.host_profile is not None
+    assert saved_user.host_profile.to_dict() == original.to_dict()
+    assert "Public name: Ana Test" in session.transcript
+    assert "Nickname: AnaTravels" in session.transcript
+    assert "Choose your host nickname:" not in session.transcript
+    assert session.unused_answers == []

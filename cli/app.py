@@ -23,6 +23,7 @@ from exceptions.errors import (
     UserStorageError,
     VoucherError,
     VoucherStorageError,
+    HostProfileError,
 )
 from models.activity import Activity, GuideTour, Pubcrawl
 from models.trip import Trip, TripStatus
@@ -54,11 +55,15 @@ from services.trip_planning_service import (
 )
 from services.trip_service import participant_names
 
+from models.host_profile import HostProfile
+from services.host_profile_service import create_host_profile
+
 # Errors that mean "that did not work, try something else", not "the program is broken"
 EXPECTED_ERRORS = (
-    ActivityError, AuthenticationError, CatalogError, DiscountError, InvalidInputError,
-    ParticipantError, PointsError, TripError, TripStorageError, UserStorageError,
-    VoucherError, VoucherStorageError,
+    ActivityError, AuthenticationError, CatalogError, DiscountError,
+    HostProfileError, InvalidInputError, ParticipantError, PointsError,
+    TripError, TripStorageError, UserStorageError, VoucherError,
+    VoucherStorageError,
 )
 
 
@@ -244,7 +249,7 @@ class App:
                 f"Main menu ({user.name})",
                 [
                     "My profile", "Browse the catalogue", "Plan a new trip", "My trips",
-                    "Switch profile", "My vouchers",
+                    "Switch profile", "My vouchers", "Host profile",
                 ],
                 "Exit",
             )
@@ -254,6 +259,9 @@ class App:
                 return False
             if choice == 5:
                 self._guarded(self._manage_vouchers)
+                continue
+            if choice == 6:
+                self._guarded(self._manage_host_profile)
                 continue
             actions: list[Callable[[], None]] = [
                 self._show_profile, self._browse_catalogue, self._plan_trip, self._my_trips,
@@ -269,6 +277,61 @@ class App:
             self._show_my_vouchers()
         else:
             self._issue_voucher()
+
+    def _manage_host_profile(self) -> None:
+        """Create or display the signed-in user's host profile."""
+        user: User = self._current_user()
+
+        self._say()
+        self._say("--- Host profile ---")
+
+        profile: HostProfile | None = user.host_profile
+
+        if profile is not None:
+            self._show_host_profile(profile)
+            self._wait()
+            return
+
+        progress: HostProgress = host_progress(user)
+
+        self._say(
+            f"Host requirements: {progress.trips_purchased} of "
+            f"{progress.trips_required} trips, "
+            f"{progress.total_paid} of {_money(progress.paid_required)} paid, "
+            f"English: {'yes' if progress.speaks_english else 'no'}"
+        )
+
+        if not progress.meets_requirements:
+            self._say(
+                "You do not yet meet the requirements to become a host."
+            )
+            self._wait()
+            return
+
+        self._say("You meet the requirements to become a host.")
+
+        nickname: str = self._ask_valid(
+            "Choose your host nickname: ",
+            lambda text: clean_text("Nickname", text),
+        )
+
+        profile = create_host_profile(self._users, user, nickname)
+
+        self._say("Host profile created successfully.")
+        self._show_host_profile(profile)
+        self._wait()
+
+    def _show_host_profile(self, profile: HostProfile) -> None:
+        """Display the public information and rating of a host profile."""
+        self._say(f"Public name: {profile.public_name}")
+        self._say(f"Nickname: {profile.nickname}")
+        self._say(f"Location: {profile.city}, {profile.country}")
+        self._say(f"Languages: {', '.join(profile.languages)}")
+        self._say(f"Host rating: {profile.stars} stars")
+        self._say(
+            f"References: {profile.positive_reference_count} positive, "
+            f"{profile.negative_reference_count} negative"
+        )
 
     def _show_my_vouchers(self) -> None:
         """List vouchers issued by the signed-in user, including their current status."""
@@ -314,8 +377,13 @@ class App:
             f"{progress.total_paid} of {_money(progress.paid_required)} paid, "
             f"English: {'yes' if progress.speaks_english else 'no'}"
         )
-        if progress.meets_requirements:
-            self._say("You meet the requirements to become a host (hosting arrives in a later version).")
+        if user.host_profile is not None:
+            self._say("You already have a host profile.")
+        elif progress.meets_requirements:
+            self._say(
+                "You meet the requirements to become a host. "
+                "Choose 'Host profile' from the main menu to create your profile."
+            )
         self._wait()
 
     def _browse_catalogue(self) -> None:
