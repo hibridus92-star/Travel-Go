@@ -15,6 +15,10 @@ from exceptions.errors import (
     AuthenticationError,
     CatalogError,
     DiscountError,
+    HostEarningError,
+    HostEarningStorageError,
+    HostEventStorageError,
+    HostProfileError,
     InvalidInputError,
     ParticipantError,
     PointsError,
@@ -23,7 +27,6 @@ from exceptions.errors import (
     UserStorageError,
     VoucherError,
     VoucherStorageError,
-    HostProfileError,
 )
 from models.activity import Activity, GuideTour, Pubcrawl
 from models.host_event import HostEvent
@@ -32,11 +35,13 @@ from models.trip import Trip, TripStatus
 from models.user import USERS_DIR, User
 from models.voucher import Voucher
 from repositories.activity_catalog import ActivityCatalog
+from repositories.host_earning_repository import HostEarningRepository
 from repositories.host_event_repository import HostEventRepository
 from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
 from repositories.voucher_repository import VoucherRepository
-from services.age_check_service import add_activity_checked, add_participant_checked
+from services.age_check_service import add_activity_checked
+from services.host_event_capacity_service import add_participant_with_capacity
 from services.input_parsing import (
     clean_text,
     parse_birth_date,
@@ -60,11 +65,24 @@ from services.trip_planning_service import (
 from services.trip_service import participant_names
 from services.host_profile_service import create_host_profile
 
+
 # Errors that mean "that did not work, try something else", not "the program is broken"
 EXPECTED_ERRORS = (
-    ActivityError, AuthenticationError, CatalogError, DiscountError,
-    HostProfileError, InvalidInputError, ParticipantError, PointsError,
-    TripError, TripStorageError, UserStorageError, VoucherError,
+    ActivityError,
+    AuthenticationError,
+    CatalogError,
+    DiscountError,
+    HostEarningError,
+    HostEarningStorageError,
+    HostEventStorageError,
+    HostProfileError,
+    InvalidInputError,
+    ParticipantError,
+    PointsError,
+    TripError,
+    TripStorageError,
+    UserStorageError,
+    VoucherError,
     VoucherStorageError,
 )
 
@@ -103,6 +121,7 @@ class App:
         today: date,
         *,
         host_events: HostEventRepository | None = None,
+        host_earnings: HostEarningRepository | None = None,
     ) -> None:
         self._console: Console = console
         self._users_directory: str = users_directory
@@ -115,6 +134,11 @@ class App:
             host_events
             if host_events is not None
             else HostEventRepository()
+        )
+        self._host_earnings: HostEarningRepository = (
+            host_earnings
+            if host_earnings is not None
+            else HostEarningRepository()
         )
         self._user: User | None = None
 
@@ -546,7 +570,6 @@ class App:
     def _add_host_event(self, trip: Trip) -> None:
         """Display available host events and add the selected occurrence to a trip."""
 
-        # Ask the planning service for events matching this trip.
         options: list[HostEvent] = available_host_events(
             trip,
             self._host_events,
@@ -559,7 +582,6 @@ class App:
             )
             return
 
-        # Build one menu entry for each available event occurrence.
         labels: list[str] = []
 
         for event in options:
@@ -585,14 +607,12 @@ class App:
 
         selected_event: HostEvent = options[choice]
 
-        # Validate age restrictions for every participant before adding the event.
         add_activity_checked(
             trip,
             selected_event,
             self._users,
         )
 
-        # Persist the updated draft trip.
         self._trips.save(trip)
 
         self._say(
@@ -622,7 +642,14 @@ class App:
         )
         if choice is None:
             return
-        add_participant_checked(trip, candidates[choice])
+
+        add_participant_with_capacity(
+            trip,
+            candidates[choice],
+            self._trips,
+            self._host_events,
+        )
+
         self._trips.save(trip)
         self._say(f"Added: {candidates[choice].name} {candidates[choice].surname}.")
 
@@ -695,9 +722,18 @@ class App:
             return
 
         receipt: PurchaseReceipt = purchase_and_save(
-            trip, user, self._trips, self._users, self._vouchers,
-            self._today, points_to_use, voucher,
+            trip,
+            user,
+            self._trips,
+            self._users,
+            self._vouchers,
+            self._today,
+            points_to_use,
+            voucher,
+            host_events=self._host_events,
+            host_earnings=self._host_earnings,
         )
+
         self._say(f"Trip purchased. Paid: {_money(receipt.amount_paid)}. Travel points earned: {receipt.points_earned}.")
         if voucher is not None and receipt.voucher_discount > 0:
             self._say(f"Voucher redeemed: {voucher.code} ({_money(receipt.voucher_discount)} discount).")

@@ -1,4 +1,3 @@
-
 """Tests that run the whole console application with a script of typed answers.
 
 Menu numbers used in the scripts:
@@ -25,11 +24,13 @@ from models.host_event import HostEvent, HostEventCategory
 from models.trip import Trip, TripStatus
 from models.user import User
 from repositories.activity_catalog import ActivityCatalog
+from repositories.host_earning_repository import HostEarningRepository
 from repositories.host_event_repository import HostEventRepository
 from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
 from repositories.voucher_repository import VoucherRepository
 from services.host_profile_service import create_host_profile
+
 
 PASSWORD: str = "pass-1234"
 CREATE_ANA: list = ["1", "Ana", "Lopez", "2000-03-10", "Murcia", "Spain", "es, en", PASSWORD, PASSWORD]
@@ -85,12 +86,20 @@ def host_events_repo(tmp_path: Path) -> HostEventRepository:
 
 
 @pytest.fixture
+def host_earnings_repo(tmp_path: Path) -> HostEarningRepository:
+    """Provide an isolated repository for host earning records."""
+    directory: str = str(tmp_path / "host_earnings")
+    return HostEarningRepository(directory)
+
+
+@pytest.fixture
 def run_app(
     users_repo: UserRepository,
     trips_repo: TripRepository,
     vouchers_repo: VoucherRepository,
     catalog: ActivityCatalog,
     host_events_repo: HostEventRepository,
+    host_earnings_repo: HostEarningRepository,
 ) -> RunApp:
     """Run the application typing the given answers, and return what was shown on screen."""
 
@@ -125,6 +134,7 @@ def run_app(
             custom_catalog or catalog,
             today,
             host_events=host_events_repo,
+            host_earnings=host_earnings_repo,
         )
 
         app.run()
@@ -589,7 +599,7 @@ def test_an_error_from_the_rules_is_shown_and_the_session_goes_on(
 ) -> None:
     add_profile("Ana")
 
-    def rejected(*arguments: object) -> None:
+    def rejected(*arguments: object, **kwargs: object) -> None:
         raise TripLockedError("t", "purchase it again")
 
     monkeypatch.setattr(cli.app, "purchase_and_save", rejected)
@@ -1013,4 +1023,162 @@ def test_a_host_cannot_add_their_own_event_to_their_trip(
 
     assert saved_trip.activities == []
     assert "There are no saved host events available" in session.transcript
+    assert session.unused_answers == []
+
+
+# --- host event capacity and earnings in the CLI --------------------------
+
+def make_full_capacity_trip(event: HostEvent) -> Trip:
+    """Build a purchased trip that already reserves all 15 guided-tour seats."""
+    additional_participants: list[str] = [
+        f"booked-participant-{number}"
+        for number in range(1, 15)
+    ]
+
+    trip: Trip = Trip(
+        "previous-owner",
+        "La Valleta",
+        START,
+        END,
+        [event],
+        additional_participants,
+        trip_id="fully-booked-host-event-trip",
+    )
+    trip.mark_purchased("225.00")
+    return trip
+
+
+def test_a_participant_cannot_be_added_when_global_host_event_capacity_is_full(
+    run_app: RunApp,
+    add_profile: AddProfile,
+    trips_repo: TripRepository,
+    host_events_repo: HostEventRepository,
+) -> None:
+    ana: User = add_profile("Ana")
+    add_profile("Luis")
+
+    event: HostEvent = make_host_event()
+    host_events_repo.save(event)
+
+    fully_booked_trip: Trip = make_full_capacity_trip(event)
+    trips_repo.save(fully_booked_trip)
+
+    draft_trip: Trip = Trip(
+        ana.user_id,
+        "La Valleta",
+        START,
+        END,
+        [event],
+        trip_id="another-host-event-trip",
+    )
+    trips_repo.save(draft_trip)
+
+    session = run_app([
+        *login(),
+        "4",
+        "1",
+        "3",
+        "1",
+        "0",
+        "0",
+    ])
+
+    saved_draft: Trip = trips_repo.load("another-host-event-trip")
+
+    assert saved_draft.participant_ids == [ana.user_id]
+    assert "Error:" in session.transcript
+    assert session.unused_answers == []
+
+
+def test_a_host_event_purchase_is_rejected_if_global_capacity_was_filled(
+    run_app: RunApp,
+    add_profile: AddProfile,
+    trips_repo: TripRepository,
+    host_events_repo: HostEventRepository,
+    host_earnings_repo: HostEarningRepository,
+) -> None:
+    ana: User = add_profile("Ana")
+
+    event: HostEvent = make_host_event()
+    host_events_repo.save(event)
+
+    fully_booked_trip: Trip = make_full_capacity_trip(event)
+    trips_repo.save(fully_booked_trip)
+
+    draft_trip: Trip = Trip(
+        ana.user_id,
+        "La Valleta",
+        START,
+        END,
+        [event],
+        trip_id="host-event-purchase-at-capacity",
+    )
+    trips_repo.save(draft_trip)
+
+    session = run_app([
+        *login(),
+        "4",
+        "1",
+        "5",
+        "yes",
+        "0",
+        "0",
+    ])
+
+    saved_draft: Trip = trips_repo.load("host-event-purchase-at-capacity")
+
+    assert saved_draft.status is TripStatus.DRAFT
+    assert saved_draft.amount_paid is None
+    assert host_earnings_repo.list_ids() == []
+    assert "Error:" in session.transcript
+    assert session.unused_answers == []
+
+
+def test_confirming_a_host_event_purchase_records_host_earnings(
+    run_app: RunApp,
+    add_profile: AddProfile,
+    trips_repo: TripRepository,
+    host_events_repo: HostEventRepository,
+    host_earnings_repo: HostEarningRepository,
+) -> None:
+    ana: User = add_profile("Ana")
+
+    event: HostEvent = make_host_event()
+    host_events_repo.save(event)
+
+    trip: Trip = Trip(
+        ana.user_id,
+        "La Valleta",
+        START,
+        END,
+        [event],
+        trip_id="host-event-earnings-trip",
+    )
+    trips_repo.save(trip)
+
+    session = run_app([
+        *login(),
+        "4",
+        "1",
+        "5",
+        "yes",
+        "",
+        "0",
+        "0",
+    ])
+
+    saved_trip: Trip = trips_repo.load("host-event-earnings-trip")
+    earning_ids: list[str] = host_earnings_repo.list_ids()
+
+    assert saved_trip.status is TripStatus.PURCHASED
+    assert len(earning_ids) == 1
+
+    earning = host_earnings_repo.load(earning_ids[0])
+
+    assert earning.host_id == event.host_id
+    assert earning.event_id == event.event_id
+    assert earning.trip_id == saved_trip.trip_id
+    assert earning.participant_count == 1
+    assert earning.amount == Decimal("11.25")
+    assert "Trip purchased." in session.transcript
     assert session.unused_answers == []
