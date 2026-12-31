@@ -12,6 +12,7 @@ from exceptions.errors import (
     NotANewUserError,
     NotTripOwnerError,
     VoucherTooValuableError,
+    HostEarningRepositoryRequiredError,
 )
 from models.host_event import HostEvent
 from models.trip import Trip
@@ -23,6 +24,8 @@ from repositories.user_repository import UserRepository
 from repositories.voucher_repository import VoucherRepository
 from services.age_check_service import check_trip_ages
 from services.host_event_capacity_service import check_host_event_capacity_for_trip
+from repositories.host_earning_repository import HostEarningRepository
+from services.host_earning_service import register_host_earnings
 
 _CENT: Decimal = Decimal("0.01")
 
@@ -130,6 +133,21 @@ def _check_host_event_capacity_repositories(
         host_events,
     )
 
+def _check_host_earning_repository(
+    trip: Trip,
+    host_earnings: HostEarningRepository | None,
+) -> bool:
+    """Require an independent earnings repository for trips with host events."""
+    contains_host_events = any(
+        isinstance(activity, HostEvent)
+        for activity in trip.activities
+    )
+
+    if contains_host_events and host_earnings is None:
+        raise HostEarningRepositoryRequiredError(trip.trip_id)
+
+    return contains_host_events
+
 
 def purchase_trip(
     trip: Trip,
@@ -233,6 +251,7 @@ def purchase_and_save(
     voucher: Voucher | None = None,
     *,
     host_events: HostEventRepository | None = None,
+    host_earnings: HostEarningRepository | None = None,
 ) -> PurchaseReceipt:
     """Purchase and save a trip, buyer and optional voucher.
 
@@ -240,6 +259,18 @@ def purchase_and_save(
     """
     _check_owner(trip, buyer)
     check_trip_ages(trip, users, known=[buyer])
+
+    # Check event capacity before checking the earnings repository.
+    # This preserves capacity errors as the first purchase-related failure.
+    _check_host_event_capacity_repositories(
+        trip,
+        trips,
+        host_events,
+    )
+
+    contains_host_events = _check_host_earning_repository(
+        trip, host_earnings
+    )
 
     receipt: PurchaseReceipt = purchase_trip(
         trip,
@@ -255,6 +286,14 @@ def purchase_and_save(
         vouchers.save(voucher)
 
     trips.save(trip)
+
+    if contains_host_events:
+        register_host_earnings(
+            trip,
+            host_earnings,
+            today,
+        )
+
     users.save(buyer)
 
     return receipt

@@ -60,3 +60,6 @@ VOUCHER_VALID_DAYS: int = 7
 
 # A user is "new", and can use a voucher, with no purchases and at most this many days after registering.
 NEW_USER_MAX_DAYS: int = 30
+
+# Percentage of the original host event price paid to the host.
+HOST_EVENT_HOST_SHARE_PERCENT: int = 75

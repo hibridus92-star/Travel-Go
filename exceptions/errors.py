@@ -589,3 +589,82 @@ class HostEventCapacityRepositoryRequiredError(HostEventCapacityError):
             f"Trip {trip_id!r} contains host events and requires the trip "
             "and host event repositories for capacity validation."
         )
+
+class HostEarningError(Exception):
+    """Base exception for host earning operations."""
+
+
+class InvalidHostEarningError(HostEarningError):
+    """Raised when a host earning contains invalid data."""
+
+    def __init__(self, field: str, value: object, reason: str) -> None:
+        self.field: str = field
+        self.value: object = value
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid host earning field '{field}' with value {value!r}: {reason}."
+        )
+
+
+class HostEarningRepositoryRequiredError(HostEarningError):
+    """Raised when a purchased trip with host events has no earnings repository."""
+
+    def __init__(self, trip_id: str) -> None:
+        self.trip_id: str = trip_id
+        super().__init__(
+            f"Trip {trip_id!r} contains host events and requires a host earnings repository."
+        )
+
+
+class HostEarningTripNotPurchasedError(HostEarningError):
+    """Raised when earnings are registered for a trip that is not purchased."""
+
+    def __init__(self, trip_id: str) -> None:
+        self.trip_id: str = trip_id
+        super().__init__(
+            f"Cannot register host earnings for trip {trip_id!r}: it is not purchased."
+        )
+
+
+class HostEarningStorageError(Exception):
+    """Base exception for host earning storage problems."""
+
+
+class HostEarningNotFoundError(HostEarningStorageError):
+    """Raised when a host earning entry does not exist."""
+
+    def __init__(self, earning_id: str) -> None:
+        self.earning_id: str = earning_id
+        super().__init__(f"No host earning with ID {earning_id!r}.")
+
+
+class InvalidHostEarningIdError(HostEarningStorageError):
+    """Raised when an earning ID cannot safely be used as a file name."""
+
+    def __init__(self, earning_id: object) -> None:
+        self.earning_id: object = earning_id
+        super().__init__(
+            f"Invalid host earning ID {earning_id!r}: "
+            "only letters, digits, '-' and '_' are allowed."
+        )
+
+
+class InvalidHostEarningFileError(HostEarningStorageError):
+    """Raised when a saved host earning file cannot be read."""
+
+    def __init__(self, field: str, reason: str) -> None:
+        self.field: str = field
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid host earning file, field '{field}': {reason}."
+        )
+
+
+class HostEarningAlreadyExistsError(HostEarningError):
+    """Raised when an existing earning ID is reused for different data."""
+
+    def __init__(self, earning_id: str) -> None:
+        self.earning_id: str = earning_id
+        super().__init__(
+            f"Host earning {earning_id!r} already exists with different data."
+        )
