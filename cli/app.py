@@ -29,7 +29,7 @@ from exceptions.errors import (
     VoucherStorageError,
 )
 from models.activity import Activity, GuideTour, Pubcrawl
-from models.host_event import HostEvent
+from models.host_event import HostEvent, HostEventCategory
 from models.host_profile import HostProfile
 from models.trip import Trip, TripStatus
 from models.user import USERS_DIR, User
@@ -50,6 +50,7 @@ from services.input_parsing import (
     parse_new_password,
     parse_points,
     parse_trip_start,
+    parse_local_datetime,
 )
 from services.profile_service import HostProgress, create_profile, host_progress, log_in, set_first_password
 from services.purchase_service import DiscountLimits, PurchaseReceipt, discount_limits, purchase_and_save
@@ -64,6 +65,7 @@ from services.trip_planning_service import (
 )
 from services.trip_service import participant_names
 from services.host_profile_service import create_host_profile
+from services.host_event_service import create_host_event_occurrences
 
 
 # Errors that mean "that did not work, try something else", not "the program is broken"
@@ -319,7 +321,7 @@ class App:
             self._issue_voucher()
 
     def _manage_host_profile(self) -> None:
-        """Create or display the signed-in user's host profile."""
+        """Create or display the host profile and manage its events."""
         user: User = self._current_user()
 
         self._say()
@@ -327,39 +329,75 @@ class App:
 
         profile: HostProfile | None = user.host_profile
 
-        if profile is not None:
+        # A user without a host profile must first create one.
+        if profile is None:
+            progress: HostProgress = host_progress(user)
+
+            self._say(
+                f"Host requirements: {progress.trips_purchased} of "
+                f"{progress.trips_required} trips, "
+                f"{progress.total_paid} of {_money(progress.paid_required)} paid, "
+                f"English: {'yes' if progress.speaks_english else 'no'}"
+            )
+
+            if not progress.meets_requirements:
+                self._say(
+                    "You do not yet meet the requirements to become a host."
+                )
+                self._wait()
+                return
+
+            self._say("You meet the requirements to become a host.")
+
+            nickname: str = self._ask_valid(
+                "Choose your host nickname: ",
+                lambda text: clean_text("Nickname", text),
+            )
+
+            profile = create_host_profile(
+                self._users,
+                user,
+                nickname,
+            )
+
+            self._say("Host profile created successfully.")
             self._show_host_profile(profile)
             self._wait()
             return
 
-        progress: HostProgress = host_progress(user)
-
-        self._say(
-            f"Host requirements: {progress.trips_purchased} of "
-            f"{progress.trips_required} trips, "
-            f"{progress.total_paid} of {_money(progress.paid_required)} paid, "
-            f"English: {'yes' if progress.speaks_english else 'no'}"
-        )
-
-        if not progress.meets_requirements:
-            self._say(
-                "You do not yet meet the requirements to become a host."
-            )
-            self._wait()
-            return
-
-        self._say("You meet the requirements to become a host.")
-
-        nickname: str = self._ask_valid(
-            "Choose your host nickname: ",
-            lambda text: clean_text("Nickname", text),
-        )
-
-        profile = create_host_profile(self._users, user, nickname)
-
-        self._say("Host profile created successfully.")
+        # Existing host profiles can continue to access their information
+        # and existing events even if they lose eligibility.
         self._show_host_profile(profile)
         self._wait()
+
+        while True:
+            progress = host_progress(user)
+
+            if not progress.meets_requirements:
+                self._say(
+                    "Your host eligibility requirements are no longer met. "
+                    "You cannot create new events."
+                )
+
+            labels: list[str] = []
+
+            if progress.meets_requirements:
+                labels.append("Create a host event")
+
+            labels.append("View my host events")
+
+            choice: int | None = self._menu(
+                "Host event management",
+                labels,
+            )
+
+            if choice is None:
+                return
+
+            if progress.meets_requirements and choice == 0:
+                self._guarded(self._create_host_event)
+            else:
+                self._guarded(self._show_my_host_events)
 
     def _show_host_profile(self, profile: HostProfile) -> None:
         """Display the public information and rating of a host profile."""
@@ -372,6 +410,191 @@ class App:
             f"References: {profile.positive_reference_count} positive, "
             f"{profile.negative_reference_count} negative"
         )
+
+    def _create_host_event(self) -> None:
+        """Collect event information and create its independent occurrences."""
+        user: User = self._current_user()
+
+        categories: list[HostEventCategory] = [
+            HostEventCategory.GUIDED_CITY_AREA_TOUR,
+            HostEventCategory.MUSEUM_TOUR,
+            HostEventCategory.NIGHT_PUB_CRAWL,
+        ]
+
+        category_labels: list[str] = [
+            "Guided city or area tour",
+            "Museum tour",
+            "Night pub crawl",
+        ]
+
+        choice: int | None = self._menu(
+            "Choose the event category",
+            category_labels,
+        )
+
+        if choice is None:
+            return
+
+        category: HostEventCategory = categories[choice]
+
+        # Display the applicable category-specific price range.
+        price_ranges = {
+            HostEventCategory.GUIDED_CITY_AREA_TOUR: (
+                config.HOST_EVENT_GUIDED_CITY_AREA_TOUR_MIN_PRICE,
+                config.HOST_EVENT_GUIDED_CITY_AREA_TOUR_MAX_PRICE,
+            ),
+            HostEventCategory.MUSEUM_TOUR: (
+                config.HOST_EVENT_MUSEUM_TOUR_MIN_PRICE,
+                config.HOST_EVENT_MUSEUM_TOUR_MAX_PRICE,
+            ),
+            HostEventCategory.NIGHT_PUB_CRAWL: (
+                config.HOST_EVENT_NIGHT_PUB_CRAWL_MIN_PRICE,
+                config.HOST_EVENT_NIGHT_PUB_CRAWL_MAX_PRICE,
+            ),
+        }
+
+        minimum_price, maximum_price = price_ranges[category]
+
+        title: str = self._ask_valid(
+            "Event title: ",
+            lambda text: clean_text("Title", text),
+        )
+
+        description: str = self._ask_valid(
+            "Event description: ",
+            lambda text: clean_text("Description", text),
+        )
+
+        location: str = self._ask_valid(
+            "Meeting location: ",
+            lambda text: clean_text("Location", text),
+        )
+
+        starts_at = self._ask_valid(
+            "Start date and time (YYYY-MM-DD HH:MM): ",
+            lambda text: parse_local_datetime("Start date and time", text),
+        )
+
+        ends_at = self._ask_valid(
+            "End date and time (YYYY-MM-DD HH:MM): ",
+            lambda text: parse_local_datetime("End date and time", text),
+        )
+
+        self._say(
+            f"Allowed price per person: "
+            f"{minimum_price} to {maximum_price} EUR."
+        )
+
+        price: str = self._console.ask(
+            "Price per person (EUR): "
+        ).strip()
+
+        # Weekly recurrence is optional.
+        recurrence_end_date: date | None = None
+
+        while True:
+            repeat_answer: str = self._console.ask(
+                "Repeat this event weekly? (yes/no): "
+            ).strip().lower()
+
+            if repeat_answer in ("yes", "y"):
+                recurrence_end_date = self._ask_valid(
+                    "Repeat until (YYYY-MM-DD): ",
+                    lambda text: parse_iso_date(
+                        "Recurrence end date",
+                        text,
+                    ),
+                )
+                break
+
+            if repeat_answer in ("no", "n"):
+                break
+
+            self._say("Please answer yes or no.")
+
+        # The service remains the authority for eligibility, price,
+        # dates, recurrence and frozen host-profile location.
+        occurrences: list[HostEvent] = create_host_event_occurrences(
+            events=self._host_events,
+            host=user,
+            title=title,
+            description=description,
+            location=location,
+            category=category,
+            price=price,
+            starts_at=starts_at,
+            ends_at=ends_at,
+            recurrence_end_date=recurrence_end_date,
+        )
+
+        occurrence_word: str = (
+            "occurrence" if len(occurrences) == 1 else "occurrences"
+        )
+
+        self._say(
+            f"Successfully created {len(occurrences)} host event "
+            f"{occurrence_word}."
+        )
+
+        for event in occurrences:
+            self._say(
+                f"{event.starts_at:%Y-%m-%d %H:%M} | "
+                f"{event.title} | "
+                f"{event.location} | "
+                f"{_money(event.price)}"
+            )
+
+        self._wait()
+
+    def _show_my_host_events(self) -> None:
+        """Display all saved event occurrences belonging to the current host."""
+        user: User = self._current_user()
+
+        events, unreadable = self._host_events.load_all()
+
+        my_events: list[HostEvent] = sorted(
+            [
+                event
+                for event in events
+                if event.host_id == user.user_id
+            ],
+            key=lambda event: event.starts_at,
+        )
+
+        self._say()
+        self._say("--- My host events ---")
+
+        if unreadable:
+            self._say(
+                f"Warning: {len(unreadable)} saved host event file(s) "
+                "could not be read."
+            )
+
+        if not my_events:
+            self._say("You have not created any host events yet.")
+        else:
+            for number, event in enumerate(my_events, start=1):
+                category_name: str = event.category.value.replace("_", " ")
+
+                self._say(
+                    f"{number}. {event.title} | {category_name}"
+                )
+                self._say(
+                    f"   Date: {event.starts_at:%Y-%m-%d}"
+                )
+                self._say(
+                    f"   Time: {event.starts_at:%H:%M} - "
+                    f"{event.ends_at:%H:%M}"
+                )
+                self._say(
+                    f"   Location: {event.location}"
+                )
+                self._say(
+                    f"   Price: {_money(event.price)} | "
+                    f"Capacity: {event.capacity}"
+                )
+
+        self._wait()
 
     def _show_my_vouchers(self) -> None:
         """List vouchers issued by the signed-in user, including their current status."""
