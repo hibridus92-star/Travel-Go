@@ -6,6 +6,7 @@ and models/, so a different interface can reuse all of it.
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Callable, TypeVar
 
 import config
@@ -24,6 +25,8 @@ from exceptions.errors import (
     InvalidInputError,
     ParticipantError,
     PointsError,
+    TipError,
+    TipStorageError,
     TripError,
     TripStorageError,
     UserStorageError,
@@ -42,6 +45,7 @@ from repositories.activity_catalog import ActivityCatalog
 from repositories.event_reference_repository import EventReferenceRepository
 from repositories.host_earning_repository import HostEarningRepository
 from repositories.host_event_repository import HostEventRepository
+from repositories.tip_repository import TipRepository
 from repositories.trip_repository import TripRepository
 from repositories.user_repository import UserRepository
 from repositories.voucher_repository import VoucherRepository
@@ -51,6 +55,8 @@ from services.event_reference_service import (
     publish_host_reference,
 )
 from services.host_event_capacity_service import add_participant_with_capacity
+from services.host_profile_service import create_host_profile
+from services.host_event_service import create_host_event_occurrences
 from services.input_parsing import (
     clean_text,
     parse_birth_date,
@@ -74,7 +80,7 @@ from services.purchase_service import (
     discount_limits,
     purchase_and_save,
 )
-from services.voucher_service import find_voucher, issue_voucher, vouchers_issued_by
+from services.tip_service import send_tip
 from services.trip_planning_service import (
     available_activities,
     available_host_events,
@@ -84,8 +90,7 @@ from services.trip_planning_service import (
     start_trip,
 )
 from services.trip_service import participant_names
-from services.host_profile_service import create_host_profile
-from services.host_event_service import create_host_event_occurrences
+from services.voucher_service import find_voucher, issue_voucher, vouchers_issued_by
 
 
 # Errors that mean "that did not work, try something else", not "the program is broken"
@@ -103,6 +108,8 @@ EXPECTED_ERRORS = (
     InvalidInputError,
     ParticipantError,
     PointsError,
+    TipError,
+    TipStorageError,
     TripError,
     TripStorageError,
     UserStorageError,
@@ -169,6 +176,7 @@ class App:
         host_earnings: HostEarningRepository | None = None,
         event_references: EventReferenceRepository | None = None,
         now: Callable[[], datetime] | None = None,
+        tips: TipRepository | None = None,
     ) -> None:
         self._console: Console = console
         self._users_directory: str = users_directory
@@ -191,6 +199,11 @@ class App:
             event_references
             if event_references is not None
             else EventReferenceRepository()
+        )
+        self._tips: TipRepository = (
+            tips
+            if tips is not None
+            else TipRepository()
         )
         self._now: Callable[[], datetime] = (
             now
@@ -359,7 +372,7 @@ class App:
                 f"Main menu ({user.name})",
                 [
                     "My profile", "Browse the catalogue", "Plan a new trip", "My trips",
-                    "Switch profile", "My vouchers", "Host profile",
+                    "Switch profile", "My vouchers", "Host profile", "My tips",
                 ],
                 "Exit",
             )
@@ -372,6 +385,9 @@ class App:
                 continue
             if choice == 6:
                 self._guarded(self._manage_host_profile)
+                continue
+            if choice == 7:
+                self._guarded(self._show_my_tips)
                 continue
             actions: list[Callable[[], None]] = [
                 self._show_profile, self._browse_catalogue, self._plan_trip, self._my_trips,
@@ -468,7 +484,7 @@ class App:
                 self._guarded(self._show_my_host_events)
 
     def _show_host_profile(self, profile: HostProfile) -> None:
-        """Display the public information and rating of a host profile."""
+        """Display public host details and a private aggregate of received tips."""
         self._say(f"Public name: {profile.public_name}")
         self._say(f"Nickname: {profile.nickname}")
         self._say(f"Location: {profile.city}, {profile.country}")
@@ -477,6 +493,15 @@ class App:
         self._say(
             f"References: {profile.positive_reference_count} positive, "
             f"{profile.negative_reference_count} negative"
+        )
+        self._show_host_tip_summary()
+
+    def _show_host_tip_summary(self) -> None:
+        """Show only the count and host share of tips received by this host."""
+        user: User = self._current_user()
+        tip_count, host_total = self._tips.summary_for_host(user.user_id)
+        self._say(
+            f"Tips received: {tip_count} | Host total: {_money(host_total)}"
         )
 
     def _create_host_event(self) -> None:
@@ -691,6 +716,42 @@ class App:
         self._say(f"Value: {_money(voucher.value)} | Valid until: {voucher.expires_on}.")
         self._say(f"Travel points remaining: {user.travel_points}.")
 
+    def _show_my_tips(self) -> None:
+        """Display only the signed-in participant's own tip history."""
+        user: User = self._current_user()
+        tips = sorted(
+            self._tips.list_for_tipper(user.user_id),
+            key=lambda tip: (tip.published_at, tip.tip_id),
+            reverse=True,
+        )
+        events, _ = self._host_events.load_all()
+        event_titles: dict[str, str] = {
+            event.event_id: event.title
+            for event in events
+        }
+
+        self._say()
+        self._say("--- My tips ---")
+
+        if not tips:
+            self._say("You have not sent any tips yet.")
+        else:
+            total_sent: Decimal = sum(
+                (tip.amount for tip in tips),
+                Decimal("0.00"),
+            )
+
+            for tip in tips:
+                title: str = event_titles.get(tip.event_id, "Host event")
+                self._say(
+                    f"{tip.published_at:%Y-%m-%d %H:%M} | "
+                    f"{title} | {_money(tip.amount)}"
+                )
+
+            self._say(f"Total sent: {_money(total_sent)}")
+
+        self._wait()
+
     def _show_profile(self) -> None:
         user: User = self._current_user()
         progress: HostProgress = host_progress(user)
@@ -800,7 +861,7 @@ class App:
         event: HostEvent,
         author_id: str,
     ) -> list[str]:
-        """Return the reference actions this participant has not used for this event."""
+        """Return reference and tip actions still available for this participant."""
         references = self._event_references.list_for_event(event.event_id)
 
         activity_already_published: bool = any(
@@ -809,10 +870,16 @@ class App:
             for reference in references
         )
 
-        host_already_published: bool = any(
-            isinstance(reference, HostReference)
-            and reference.author_id == author_id
+        host_references = [
+            reference
             for reference in references
+            if isinstance(reference, HostReference)
+            and reference.author_id == author_id
+        ]
+        host_already_published: bool = bool(host_references)
+        positive_host_reference_exists: bool = any(
+            reference.is_positive
+            for reference in host_references
         )
 
         actions: list[str] = []
@@ -823,10 +890,21 @@ class App:
         if not host_already_published:
             actions.append("Review the host")
 
+        # A tip is available only after this participant has published a
+        # positive host reference, and only once for this event occurrence.
+        if positive_host_reference_exists:
+            existing_tips = self._tips.list_for_tipper(author_id)
+            already_tipped: bool = any(
+                tip.event_id == event.event_id
+                for tip in existing_tips
+            )
+            if not already_tipped:
+                actions.append("Send a tip")
+
         return actions
 
     def _reviewable_host_events(self, trip: Trip) -> list[HostEvent]:
-        """Find finished host events in a purchased trip that still need a reference."""
+        """Find finished host events in a purchased trip that still need a reference or tip."""
         user: User = self._current_user()
         now: datetime = self._now()
 
@@ -866,7 +944,7 @@ class App:
         trip: Trip,
         event: HostEvent,
     ) -> None:
-        """Offer the reference types that remain available for one completed occurrence."""
+        """Offer reference types and tips that remain available for one occurrence."""
         user: User = self._current_user()
 
         actions: list[str] = self._reference_actions_for_event(
@@ -875,24 +953,30 @@ class App:
         )
 
         if not actions:
-            self._say("You have already published all available references for this event.")
+            self._say("There are no more actions available for this event.")
             return
 
         choice: int | None = self._menu(
-            f"References for {event.title}",
+            f"References and tips for {event.title}",
             actions,
         )
 
         if choice is None:
             return
 
-        if actions[choice] == "Rate the activity":
+        selected_action = actions[choice]
+
+        if selected_action == "Rate the activity":
             self._guarded(
                 lambda: self._publish_activity_reference(trip, event)
             )
-        else:
+        elif selected_action == "Review the host":
             self._guarded(
                 lambda: self._publish_host_reference(trip, event)
+            )
+        else:
+            self._guarded(
+                lambda: self._send_tip_for_event(trip, event)
             )
 
     def _publish_activity_reference(
@@ -959,6 +1043,46 @@ class App:
 
         self._say("Your host reference has been published.")
 
+    def _send_tip_for_event(
+        self,
+        trip: Trip,
+        event: HostEvent,
+    ) -> None:
+        """Collect an allowed tip amount and send the tip through the service."""
+        allowed_amounts = config.HOST_TIP_ALLOWED_AMOUNTS
+        labels: list[str] = [
+            f"{amount} EUR"
+            for amount in allowed_amounts
+        ]
+
+        choice: int | None = self._menu(
+            "Choose a tip amount",
+            labels,
+        )
+
+        if choice is None:
+            return
+
+        amount = allowed_amounts[choice]
+        user: User = self._current_user()
+
+        tip = send_tip(
+            trips=self._trips,
+            events=self._host_events,
+            references=self._event_references,
+            tips=self._tips,
+            users=self._users,
+            trip_id=trip.trip_id,
+            event_id=event.event_id,
+            tipper_id=user.user_id,
+            amount=amount,
+            now=self._now(),
+        )
+
+        self._say(
+            f"Your tip of {_money(tip.amount)} has been sent successfully."
+        )
+
     def _trip_screen(self, trip: Trip) -> None:
         """Display a trip and offer the actions available to its participants."""
         user: User = self._current_user()
@@ -973,7 +1097,7 @@ class App:
 
                 if not reviewable_events:
                     self._say(
-                        "There are no completed host events to reference right now."
+                        "There are no completed host events with pending references or tips right now."
                     )
                     self._wait()
                     return
@@ -1000,7 +1124,7 @@ class App:
                     reviewable_events[choice],
                 )
 
-                # Refresh the available references after every publication.
+                # Refresh references and tip eligibility after every action.
                 continue
 
             labels: list[str] = [

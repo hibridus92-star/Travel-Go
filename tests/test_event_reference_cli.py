@@ -241,7 +241,7 @@ def test_a_participant_can_publish_activity_and_host_references(
         "1",
         "yes",
         "Friendly and knowledgeable.",
-        "",
+        "0",
     ])
 
     saved_references = context.references.list_for_event(
@@ -275,8 +275,8 @@ def test_a_participant_can_publish_activity_and_host_references(
 
     assert "Your activity reference has been published." in transcript
     assert "Your host reference has been published." in transcript
-    assert "There are no completed host events to reference right now." in transcript
-
+    assert "Completed host events" in transcript
+    assert "Historic guided walk" in transcript
 
 def test_the_cli_does_not_offer_an_activity_reference_twice(
     make_reference_context: Callable[..., ReferenceContext],
@@ -300,7 +300,7 @@ def test_the_cli_does_not_offer_an_activity_reference_twice(
         "1",
         "yes",
         "A helpful and friendly host.",
-        "",
+        "0",
     ])
 
     saved_references = context.references.list_for_event(
@@ -330,6 +330,6 @@ def test_the_cli_does_not_offer_references_before_the_event_finishes(
 
     transcript = context.run([""])
 
-    assert "There are no completed host events to reference right now." in transcript
+    assert "There are no completed host events with pending references or tips right now." in transcript
     assert "Completed host events" not in transcript
     assert context.references.list_for_event(context.event.event_id) == []
