@@ -3,6 +3,7 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
+import config
 from exceptions.errors import (
     HostNotEligibleError,
     HostProfileRequiredError,
@@ -10,6 +11,7 @@ from exceptions.errors import (
 )
 from models.host_event import HostEvent, HostEventCategory
 from models.host_profile import HostProfile
+from models.money import parse_price
 from models.user import User
 from repositories.host_event_repository import HostEventRepository
 from services.profile_service import host_progress
@@ -28,6 +30,53 @@ def _validate_local_datetime(field: str, value: object) -> datetime:
         )
 
     return value
+
+
+def _validate_category(value: object) -> HostEventCategory:
+    """Convert a category value into the supported enum."""
+    try:
+        return HostEventCategory(value)
+    except (TypeError, ValueError):
+        allowed: str = ", ".join(
+            category.value for category in HostEventCategory
+        )
+        raise InvalidHostEventFieldError(
+            "category",
+            value,
+            f"must be one of: {allowed}",
+        ) from None
+
+
+def _validate_event_price(
+    category: HostEventCategory,
+    value: Decimal | int | str,
+) -> Decimal:
+    """Parse a price and enforce the configured range for its category."""
+    validated_price: Decimal = parse_price(value)
+
+    if category is HostEventCategory.GUIDED_CITY_AREA_TOUR:
+        minimum: Decimal = config.HOST_EVENT_GUIDED_CITY_AREA_TOUR_MIN_PRICE
+        maximum: Decimal = config.HOST_EVENT_GUIDED_CITY_AREA_TOUR_MAX_PRICE
+
+    elif category is HostEventCategory.MUSEUM_TOUR:
+        minimum = config.HOST_EVENT_MUSEUM_TOUR_MIN_PRICE
+        maximum = config.HOST_EVENT_MUSEUM_TOUR_MAX_PRICE
+
+    else:
+        minimum = config.HOST_EVENT_NIGHT_PUB_CRAWL_MIN_PRICE
+        maximum = config.HOST_EVENT_NIGHT_PUB_CRAWL_MAX_PRICE
+
+    if not minimum <= validated_price <= maximum:
+        raise InvalidHostEventFieldError(
+            "price",
+            value,
+            (
+                f"must be between {minimum} and {maximum} EUR "
+                f"for category {category.value}"
+            ),
+        )
+
+    return validated_price
 
 
 def _weekly_start_dates(
@@ -87,7 +136,8 @@ def create_host_event_occurrences(
     country are taken from the frozen HostProfile, not from the mutable
     personal User fields.
 
-    Eligibility is checked every time the operation is performed.
+    Eligibility and category-specific price limits are checked every time
+    the operation is performed.
     """
     profile: HostProfile | None = host.host_profile
 
@@ -98,6 +148,13 @@ def create_host_event_occurrences(
 
     if not progress.meets_requirements:
         raise HostNotEligibleError(host.user_id, progress)
+
+    validated_category: HostEventCategory = _validate_category(category)
+
+    validated_price: Decimal = _validate_event_price(
+        validated_category,
+        price,
+    )
 
     validated_start: datetime = _validate_local_datetime(
         "starts_at", starts_at
@@ -131,8 +188,8 @@ def create_host_event_occurrences(
             city=profile.city,
             country=profile.country,
             location=location,
-            category=category,
-            price=price,
+            category=validated_category,
+            price=validated_price,
             starts_at=occurrence_start,
             ends_at=occurrence_end,
             host_id=host.user_id,

@@ -53,7 +53,7 @@ def make_host(
             user_id=user_id,
             public_name="Ana Lopez",
             nickname="AnaTravels",
-            city="Málaga",
+            city="MÃ¡laga",
             country="Spain",
             languages=["es", "en"],
         )
@@ -73,7 +73,7 @@ def create_events(
         "description": "A guided visit around the historic centre.",
         "location": "Main Square",
         "category": HostEventCategory.GUIDED_CITY_AREA_TOUR,
-        "price": "20.00",
+        "price": "10.00",
         "starts_at": START,
         "ends_at": END,
         "recurrence_end_date": None,
@@ -120,7 +120,7 @@ def test_event_uses_the_frozen_host_city_and_country(
 
     event = create_events(events_repo, host)[0]
 
-    assert event.city == "Málaga"
+    assert event.city == "MÃ¡laga"
     assert event.country == "Spain"
 
 
@@ -142,14 +142,14 @@ def test_event_preserves_its_requested_data(
         description="A visit to the local museum.",
         location="Museum Entrance",
         category=HostEventCategory.MUSEUM_TOUR,
-        price="18.50",
+        price="9.50",
     )[0]
 
     assert event.title == "Museum Visit"
     assert event.description == "A visit to the local museum."
     assert event.location == "Museum Entrance"
     assert event.category is HostEventCategory.MUSEUM_TOUR
-    assert event.price == Decimal("18.50")
+    assert event.price == Decimal("9.50")
 
 
 def test_a_created_event_is_saved_and_can_be_loaded(
@@ -160,6 +160,82 @@ def test_a_created_event_is_saved_and_can_be_loaded(
     loaded = events_repo.load(event.event_id)
 
     assert loaded.to_dict() == event.to_dict()
+
+
+# --- category-specific prices --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("category", "minimum", "maximum"),
+    [
+        (
+            HostEventCategory.GUIDED_CITY_AREA_TOUR,
+            Decimal("5.00"),
+            Decimal("10.00"),
+        ),
+        (
+            HostEventCategory.MUSEUM_TOUR,
+            Decimal("5.00"),
+            Decimal("10.00"),
+        ),
+        (
+            HostEventCategory.NIGHT_PUB_CRAWL,
+            Decimal("10.00"),
+            Decimal("20.00"),
+        ),
+    ],
+)
+def test_category_minimum_and_maximum_prices_are_accepted(
+    events_repo: HostEventRepository,
+    category: HostEventCategory,
+    minimum: Decimal,
+    maximum: Decimal,
+) -> None:
+    minimum_event = create_events(
+        events_repo,
+        make_host(),
+        category=category,
+        price=minimum,
+    )[0]
+
+    maximum_event = create_events(
+        events_repo,
+        make_host(),
+        category=category,
+        price=maximum,
+    )[0]
+
+    assert minimum_event.price == minimum
+    assert maximum_event.price == maximum
+
+
+@pytest.mark.parametrize(
+    ("category", "invalid_price"),
+    [
+        (HostEventCategory.GUIDED_CITY_AREA_TOUR, "4.99"),
+        (HostEventCategory.GUIDED_CITY_AREA_TOUR, "10.01"),
+        (HostEventCategory.MUSEUM_TOUR, "4.99"),
+        (HostEventCategory.MUSEUM_TOUR, "10.01"),
+        (HostEventCategory.NIGHT_PUB_CRAWL, "9.99"),
+        (HostEventCategory.NIGHT_PUB_CRAWL, "20.01"),
+    ],
+)
+def test_prices_outside_the_category_range_are_rejected(
+    events_repo: HostEventRepository,
+    category: HostEventCategory,
+    invalid_price: str,
+) -> None:
+    with pytest.raises(InvalidHostEventFieldError) as error:
+        create_events(
+            events_repo,
+            make_host(),
+            category=category,
+            price=invalid_price,
+            recurrence_end_date=date(2027, 3, 15),
+        )
+
+    assert error.value.field == "price"
+    assert events_repo.list_ids() == []
 
 
 # --- weekly recurrence ----------------------------------------------------
@@ -289,12 +365,12 @@ def test_modifying_one_occurrence_does_not_change_the_others(
     )
 
     occurrences[0].name = "Modified First Walk"
-    occurrences[0].price = "25.00"
+    occurrences[0].price = "9.00"
 
     assert occurrences[1].name == "Historic City Walk"
     assert occurrences[2].name == "Historic City Walk"
-    assert occurrences[1].price == Decimal("20.00")
-    assert occurrences[2].price == Decimal("20.00")
+    assert occurrences[1].price == Decimal("10.00")
+    assert occurrences[2].price == Decimal("10.00")
 
 
 def test_every_occurrence_keeps_its_own_capacity(
