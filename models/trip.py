@@ -13,6 +13,7 @@ from exceptions.errors import (
     DuplicateParticipantError,
     EmptyTripError,
     HostEventCityMismatchError,
+    HostEventCountryMismatchError,
     HostEventHostParticipationError,
     InconsistentPaymentError,
     InvalidPriceError,
@@ -89,6 +90,7 @@ class Trip:
         activities: list[Activity],
         participant_ids: list[str] | None = None,
         trip_id: str | None = None,
+        destination_country: str | None = None,
     ) -> None:
         if not is_safe_id(owner_id):
             raise InvalidUserIdError(owner_id)
@@ -103,10 +105,18 @@ class Trip:
                 start_date, end_date, "the trip cannot start after it ends"
             )
 
+        if destination_country is not None and not isinstance(destination_country, str):
+            raise TypeError("destination_country must be text or None")
+
         self._trip_id: str = new_id() if trip_id is None else trip_id
         self._owner_id: str = owner_id
         self._payment: Payment | None = None
         self.destination: str = destination
+        self.destination_country: str | None = (
+            destination_country.strip() or None
+            if destination_country is not None
+            else None
+        )
         self._start_date: date = start_date
         self._end_date: date = end_date
         self._status: TripStatus = TripStatus.DRAFT
@@ -203,6 +213,17 @@ class Trip:
                     activity.city,
                     self.destination,
                 )
+
+            # Older trips may not have a destination country. In that case,
+            # keep the previous city-only validation for backwards compatibility.
+            event_country: str = activity.country.strip()
+            if self.destination_country is not None and event_country:
+                if event_country.casefold() != self.destination_country.casefold():
+                    raise HostEventCountryMismatchError(
+                        activity.event_id,
+                        activity.country,
+                        self.destination_country,
+                    )
 
     @staticmethod
     def _check_host_participant(user_id: str, event: HostEvent) -> None:
@@ -347,8 +368,12 @@ class Trip:
         if self._payment is not None:
             state += f", paid {self._payment.amount_paid}"
 
+        destination_text: str = self.destination
+        if self.destination_country is not None:
+            destination_text += f", {self.destination_country}"
+
         description: str = (
-            f"Trip to {self.destination}, "
+            f"Trip to {destination_text}, "
             f"{self._start_date} to {self._end_date} ({state})"
             f"\nParticipants: {people}"
         )
@@ -373,7 +398,7 @@ class Trip:
             activity.to_dict() for activity in self._activities
         ]
 
-        return {
+        data: dict = {
             "trip_id": self._trip_id,
             "owner_id": self._owner_id,
             "destination": self.destination,
@@ -386,6 +411,10 @@ class Trip:
             "activities": activities_as_dicts,
             "participant_ids": self.participant_ids,
         }
+        # Do not add a null field to legacy trips: their JSON shape stays intact.
+        if self.destination_country is not None:
+            data["destination_country"] = self.destination_country
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> Trip:
@@ -397,6 +426,12 @@ class Trip:
 
         try:
             destination: str = data["destination"]
+            destination_country: object = data.get("destination_country")
+            if destination_country is not None and not isinstance(destination_country, str):
+                raise InvalidTripFileError(
+                    "destination_country",
+                    "the value must be text or null",
+                )
 
             # Activities saved before they had a city take the destination of their trip.
             activities: list[Activity] = [
@@ -412,6 +447,7 @@ class Trip:
                 activities,
                 data.get("participant_ids", []),
                 trip_id,
+                destination_country=destination_country,
             )
         except KeyError as error:
             raise InvalidTripFileError(

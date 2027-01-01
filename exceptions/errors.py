@@ -515,6 +515,22 @@ class HostEventCityMismatchError(TripError):
             f"not in trip destination {destination!r}."
         )
 
+class HostEventCountryMismatchError(TripError):
+    """Raised when a host event belongs to another destination country."""
+
+    def __init__(
+        self,
+        event_id: str,
+        event_country: str,
+        destination_country: str,
+    ) -> None:
+        self.event_id: str = event_id
+        self.event_country: str = event_country
+        self.destination_country: str = destination_country
+        super().__init__(
+            f"Host event {event_id!r} belongs to {event_country!r}, "
+            f"not to trip destination country {destination_country!r}."
+        )
 
 class HostEventHostParticipationError(TripError):
     """Raised when a host is included as a participant in their own event."""
