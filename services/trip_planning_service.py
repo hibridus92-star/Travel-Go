@@ -34,14 +34,16 @@ def start_trip(
     start_date: date,
     end_date: date,
     trips: TripRepository,
+    destination_country: str | None = None,
 ) -> Trip:
-    """Create a draft trip owned by the user and save it."""
+    """Create and save a draft trip, optionally recording its destination country."""
     trip: Trip = Trip(
         owner.user_id,
         destination,
         start_date,
         end_date,
         [],
+        destination_country=destination_country,
     )
     trips.save(trip)
     return trip
@@ -87,17 +89,17 @@ def available_host_events(
         event
         for event in saved_events
         if not event.is_cancelled
-           and event.event_id not in already_in_trip
-           and event.host_id not in participants
-           and event.city.strip().casefold()
-           == trip.destination.strip().casefold()
-           and (
-                   trip.destination_country is None
-                   or not event.country.strip()
-                   or event.country.strip().casefold()
-                   == trip.destination_country.casefold()
-           )
-           and trip.fits_dates(event)
+        and event.event_id not in already_in_trip
+        and event.host_id not in participants
+        and event.city.strip().casefold()
+        == trip.destination.strip().casefold()
+        and (
+            trip.destination_country is None
+            or not event.country.strip()
+            or event.country.strip().casefold()
+            == trip.destination_country.casefold()
+        )
+        and trip.fits_dates(event)
     ]
 
     return sorted(fitting, key=lambda event: event.starts_at)

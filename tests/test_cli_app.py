@@ -332,7 +332,7 @@ def test_a_whole_trip_is_planned_and_purchased(run_app: RunApp, add_profile: Add
 
     session = run_app(CREATE_ANA + [
         "3", "1",
-        "2027-03-12", "2027-03-16",
+        "2027-03-12", "2027-03-16", "Malta",
         "1", "1",
         "1", "2",
         "3", "1",
@@ -350,6 +350,7 @@ def test_a_whole_trip_is_planned_and_purchased(run_app: RunApp, add_profile: Add
     trip: Trip = trips_repo.load(trip_id)
     assert trip.status is TripStatus.PURCHASED
     assert trip.amount_paid == Decimal("95.80")
+    assert trip.destination_country == "Malta"
     assert len(trip.activities) == 2
     ana: User = [u for u in users_repo.load_all()[0] if u.name == "Ana"][0]
     assert trip.participant_ids == [ana.user_id, luis.user_id]
@@ -359,7 +360,7 @@ def test_a_whole_trip_is_planned_and_purchased(run_app: RunApp, add_profile: Add
 
 def test_the_trip_is_saved_after_every_change(run_app: RunApp, add_profile: AddProfile, trips_repo: TripRepository) -> None:
     add_profile("Ana")
-    run_app([*login(1), "3", "1", "2027-03-12", "2027-03-16", "1", "1", "0", "0"])
+    run_app([*login(1), "3", "1", "2027-03-12", "2027-03-16", "Malta", "1", "1", "0", "0"])
     (trip_id,) = trips_repo.list_ids()
     assert [a.name for a in trips_repo.load(trip_id).activities] == ["Sunset Bar Hop"]
 
@@ -378,6 +379,7 @@ def test_the_dates_are_checked_and_asked_again(run_app: RunApp, add_profile: Add
     assert "Error: Start date: a trip cannot start in the past." in session.transcript
     assert "the trip cannot start after it ends." in session.transcript
     assert "Error: Start date: 'next week' is not a date, write it as YYYY-MM-DD." in session.transcript
+    assert "Destination country (optional; leave blank if unknown):" not in session.transcript
     assert trips_repo.list_ids() == []
     assert session.unused_answers == []
 
@@ -390,20 +392,39 @@ def test_planning_can_be_cancelled_at_the_destination(run_app: RunApp, add_profi
 
 def test_a_trip_can_start_on_the_day_of_the_session(run_app: RunApp, add_profile: AddProfile, trips_repo: TripRepository) -> None:
     add_profile("Ana")
-    run_app([*login(1), "3", "1", "2026-11-30", "2026-12-01", "0", "0"])
+    run_app([*login(1), "3", "1", "2026-11-30", "2026-12-01", "Malta", "0", "0"])
     assert len(trips_repo.list_ids()) == 1
+
+
+def test_destination_country_can_be_left_unknown(
+    run_app: RunApp,
+    add_profile: AddProfile,
+    trips_repo: TripRepository,
+) -> None:
+    add_profile("Ana")
+    session = run_app([
+        *login(1),
+        "3", "1",
+        "2027-03-12", "2027-03-16",
+        "",
+        "0", "0",
+    ])
+
+    (trip_id,) = trips_repo.list_ids()
+    assert trips_repo.load(trip_id).destination_country is None
+    assert session.unused_answers == []
 
 
 # --- editing a draft ------------------------------------------------------
 
 def plan_trip(*actions: str) -> list:
     """Choose profile 1, plan a trip to La Valleta from 12 to 16 March, do the actions, then leave."""
-    return [*login(1), "3", "1", "2027-03-12", "2027-03-16", *actions, "0", "0"]
+    return [*login(1), "3", "1", "2027-03-12", "2027-03-16", "Malta", *actions, "0", "0"]
 
 
 def test_only_activities_that_fit_the_dates_are_offered_and_added_ones_disappear(run_app: RunApp, add_profile: AddProfile) -> None:
     add_profile("Ana")
-    session = run_app([*login(1), "3", "1", "2027-03-14", "2027-03-14", "1", "1", "1", "0", "0", "0"])
+    session = run_app([*login(1), "3", "1", "2027-03-14", "2027-03-14", "Malta", "1", "1", "1", "0", "0", "0"])
     assert "1. 2027-03-14 10:00 | Historic Walk (guided tour) | 10.00 EUR" in session.transcript
     assert "2. 2027-03-14 21:00 | Drinkers Night (pub crawl, 18+) | 25.90 EUR" in session.transcript
     assert "Sunset Bar Hop" not in session.transcript
@@ -412,7 +433,7 @@ def test_only_activities_that_fit_the_dates_are_offered_and_added_ones_disappear
 
 def test_when_nothing_is_left_to_add_it_says_so(run_app: RunApp, add_profile: AddProfile) -> None:
     add_profile("Ana")
-    session = run_app([*login(1), "3", "1", "2028-01-01", "2028-01-02", "1", "0", "0"])
+    session = run_app([*login(1), "3", "1", "2028-01-01", "2028-01-02", "Malta", "1", "0", "0"])
     assert "There are no more catalogue activities in this city for these dates." in session.transcript
     assert session.unused_answers == []
 
@@ -488,7 +509,7 @@ def test_a_trip_without_activities_is_stopped_before_asking_for_the_payment(run_
 
 def test_a_cheap_trip_is_purchased_but_gives_no_points(run_app: RunApp, add_profile: AddProfile, users_repo: UserRepository) -> None:
     ana: User = add_profile("Ana")
-    session = run_app([*login(1), "3", "1", "2027-03-14", "2027-03-14", "1", "1", "5", "y", "", "0"])
+    session = run_app([*login(1), "3", "1", "2027-03-14", "2027-03-14", "Malta", "1", "1", "5", "y", "", "0"])
     assert "Price per person: 10.00 EUR | Total for 1 person: 10.00 EUR" in session.transcript
     assert "Trip purchased. Paid: 10.00 EUR. Travel points earned: 0." in session.transcript
     assert "(Trips under 25.00 EUR do not earn points.)" in session.transcript
@@ -581,7 +602,7 @@ def test_the_screen_only_uses_ascii_characters_so_every_terminal_shows_it_well(r
     session = run_app(CREATE_ANA + [
         "1", "",
         "2", "1", "",
-        "3", "1", "2027-03-12", "2027-03-16",
+        "3", "1", "2027-03-12", "2027-03-16", "Malta",
         "1", "1",
         "3", "1",
         "5", "yes", "",
@@ -604,7 +625,7 @@ def test_an_error_from_the_rules_is_shown_and_the_session_goes_on(
 
     monkeypatch.setattr(cli.app, "purchase_and_save", rejected)
 
-    session = run_app([*login(1), "3", "1", "2027-03-14", "2027-03-14", "1", "1", "5", "yes", "0", "0"])
+    session = run_app([*login(1), "3", "1", "2027-03-14", "2027-03-14", "Malta", "1", "1", "5", "yes", "0", "0"])
 
     assert "Error: Trip t is already purchased and cannot be changed (purchase it again)." in session.transcript
     assert "--- Main menu (Ana) ---" in session.transcript.split("Error:")[1]

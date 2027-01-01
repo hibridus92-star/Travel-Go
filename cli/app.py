@@ -1003,7 +1003,29 @@ class App:
             try:
                 start: date = parse_trip_start(start_text, self._today)
                 end: date = parse_iso_date("End date", end_text)
-                trip = start_trip(self._current_user(), destination, start, end, self._trips)
+
+                # Validate the date range before asking for the optional country.
+                # An invalid range must retry the dates without consuming another answer.
+                Trip(
+                    self._current_user().user_id,
+                    destination,
+                    start,
+                    end,
+                    [],
+                )
+
+                country_text: str = self._console.ask(
+                    "Destination country (optional; leave blank if unknown): "
+                )
+                destination_country: str | None = country_text.strip() or None
+                trip = start_trip(
+                    self._current_user(),
+                    destination,
+                    start,
+                    end,
+                    self._trips,
+                    destination_country=destination_country,
+                )
             except EXPECTED_ERRORS as error:
                 self._say(f"Error: {error}")
         self._say(f"Draft trip to {destination} created and saved.")
