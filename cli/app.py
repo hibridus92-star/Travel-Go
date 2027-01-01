@@ -145,6 +145,13 @@ def _activity_line(activity: Activity) -> str:
     return f"{activity.starts_at:%Y-%m-%d %H:%M} | {activity.name} ({_kind(activity)}) | {_money(activity.price)}"
 
 
+def _trip_destination_label(trip: Trip) -> str:
+    """Return the destination with its country when the trip has one."""
+    if trip.destination_country is None:
+        return trip.destination
+    return f"{trip.destination}, {trip.destination_country}"
+
+
 def _parse_reference_stars(text: str) -> int:
     """Parse a whole-number activity rating from one to five."""
     try:
@@ -1041,7 +1048,7 @@ class App:
                 self._say("You have no trips yet. Plan one from the main menu.")
                 return
             labels: list[str] = [
-                f"{t.destination} | {t.start_date} to {t.end_date} | {t.status.value}"
+                f"{_trip_destination_label(t)} | {t.start_date} to {t.end_date} | {t.status.value}"
                 f"{' | owner' if t.owner_id == user.user_id else ''}"
                 for t in trips
             ]
@@ -1053,7 +1060,10 @@ class App:
     def _show_trip(self, trip: Trip) -> None:
         names: list[str] = participant_names(trip, self._users_directory)
         self._say()
-        self._say(f"--- Trip to {trip.destination} ({trip.status.value}) ---")
+        self._say(
+            f"--- Trip to {_trip_destination_label(trip)} "
+            f"({trip.status.value}) ---"
+        )
         self._say(f"Dates: {trip.start_date} to {trip.end_date}")
         self._say(f"Owner: {names[0]}")
         self._say(f"Participants: {', '.join(names)}")

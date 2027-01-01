@@ -529,6 +529,7 @@ def test_a_purchased_trip_cannot_be_changed_from_my_trips(run_app: RunApp, add_p
     assert "La Valleta | 2027-03-12 to 2027-03-16 | purchased | owner" in session.transcript
     assert "Amount paid: 10.00 EUR" in session.transcript
     assert "This trip is purchased and cannot be changed." in session.transcript
+    assert "--- Trip to La Valleta (purchased) ---" in session.transcript
     assert "What do you want to do?" not in session.transcript
     assert session.unused_answers == []
 
@@ -539,6 +540,30 @@ def test_a_user_without_trips_is_told_so(run_app: RunApp, add_profile: AddProfil
     add_profile("Ana")
     session = run_app([*login(1), "4", "0"])
     assert "You have no trips yet. Plan one from the main menu." in session.transcript
+    assert session.unused_answers == []
+
+
+def test_a_trip_with_a_country_shows_it_in_the_list_and_trip_screen(
+    run_app: RunApp,
+    add_profile: AddProfile,
+    trips_repo: TripRepository,
+) -> None:
+    ana: User = add_profile("Ana")
+    trip = Trip(
+        ana.user_id,
+        "La Valleta",
+        START,
+        END,
+        [],
+        trip_id="trip-with-country",
+        destination_country="Malta",
+    )
+    trips_repo.save(trip)
+
+    session = run_app([*login(1), "4", "1", "0", "0"])
+
+    assert "1. La Valleta, Malta | 2027-03-12 to 2027-03-16 | draft | owner" in session.transcript
+    assert "--- Trip to La Valleta, Malta (draft) ---" in session.transcript
     assert session.unused_answers == []
 
 
