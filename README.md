@@ -1,9 +1,8 @@
 # Travel&Go
 
-> A travel activity planner with a transferable loyalty system and personalised activity recommendations.
+A travel activity planner with a transferable loyalty system and bookable local-host experiences.
 
-**Status:** the core domain model, JSON persistence, modular services and console application are implemented. The console supports trip planning and simulated purchases with travel points and transferable vouchers. Host profiles, events, tips, recommendations, trip cancellation and the graphical interface remain planned.
----
+## Status: The core domain model, JSON persistence, modular services and console application are implemented. The console supports trip planning, simulated purchases with travel points and transferable vouchers, host profiles, recurring host-event occurrences, references, tips and an independent host earnings ledger. Activity recommendations, trip cancellation and refunds, and the graphical interface remain planned.
 
 ## Overview
 
@@ -13,7 +12,7 @@ This project is also being developed as my final degree project (TFG) for the Mu
 
 ## Scope
 
-Travel&Go organises the **activities** of a trip: guided tours, pub crawls and similar plans. The user chooses the destination and how long to stay there, and the app helps plan what to do during that time, keeping track of the total cost.
+Travel&Go organises the **activities** of a trip: platform-catalogue guided tours and pub crawls, plus host-created guided city/area tours, museum tours and night pub crawls. The user chooses the destination and how long to stay there, and the app helps plan what to do during that time, keeping track of the total cost.
 
 It does **not** handle accommodation or transport.
 
@@ -34,15 +33,15 @@ Existing loyalty schemes, such as Booking.com's Genius programme, reward users i
 
 - **Transferable rewards.** Points earned by a user can be turned into a discount voucher and passed on to a new user. The points are deducted from the issuer when the voucher is created, encouraging users to invite others to the platform.
 - **Planned, personalised recommendations.** The platform will suggest activity packages and extras based on each user's history and preferences. This feature is still planned.
-- **A path towards working with the platform.** Users who meet the purchase and spending requirements can progress towards becoming certified local guides, called hosts. Host profiles, events and tips are planned. Hosts do not receive an extra purchase discount.
+- **A path towards working with the platform.** Users who meet the purchase and spending requirements can create a local host profile and organise bookable events in their city. Host profiles, event occurrences, references, tips and earnings are implemented. Hosts receive 75 % of their activities' original list price and 80 % of tips. They do not receive an extra purchase discount.
 
 ## How the loyalty system works
 
 1. **Earn points.** The owner earns 40 points when purchasing a trip whose total price before discounts is at least 25.00 EUR. Points cannot be earned in any other way.
 2. **Spend points.** Each point is worth 0.05 EUR when used as a discount on a trip. Points and vouchers share a maximum discount of 10 % of the total trip price.
 3. **Share.** A user can turn 100 points (worth 5.00 EUR) into a voucher and give its code to someone else. The points are deducted when the voucher is issued. It can be redeemed only once, by a new user with no previous purchases who registered within the last 30 days. It remains valid for seven days, and points from expired vouchers are lost.
-4. **Become a host.** The profile dashboard shows progress towards the host requirements: at least five purchased trips, 200 EUR paid in total and English among the user's languages. Host profiles and activities are still planned. Hosts receive no additional purchase discount.
-
+4. **Become a host.** A user qualifies after purchasing at least five trips, paying at least 200.00 EUR in total and having English (`en`) among their languages. Their host profile stores a snapshot of their public name, nickname, location and languages. Eligible hosts can create recurring events whose individual occurrences can be booked through trips. Losing eligibility prevents the creation of new events, but does not remove existing events or earnings.
+5. **Review and tip.** After a confirmed trip and a completed host event, participants can publish an activity rating and a separate host reference. After a positive host reference, they can send one tip of 5 or 10 EUR for that occurrence. The host receives 80 % and Travel&Go keeps 20 %. Tips do not award points or count towards host eligibility.
 The loyalty rules and their configurable values are centralised in `config.py`.
 
 ## Current features
@@ -63,6 +62,18 @@ The current codebase models trips, activities and users:
 - A console application to create profiles, plan trips, manage vouchers and purchase trips
 - An age limit of 18 for pub crawls, checked on the day of the activity
 - Automated tests with `pytest`
+- Host profiles with frozen public identity, location and language information
+- Dynamic host eligibility based on purchased trips, actual spending and English proficiency
+- Three host event categories: guided city/area tours, museum tours and night pub crawls
+- Weekly event recurrence with independently managed occurrences
+- Host events integrated into trips, with global capacity checks across confirmed purchases
+- Category-specific prices and capacities for host event occurrences
+- Independent cancellation of future host occurrences without confirmed purchases
+- Separate activity and host references after completed events
+- Tips of 5 or 10 EUR, with an 80/20 host/platform split
+- Independent host earnings ledger for activity income and tips
+- Host earnings dashboard showing pending and available income
+- Optional trip destination country, with backwards compatibility for older trip files
 
 ## Roadmap
 
@@ -77,7 +88,7 @@ The current codebase models trips, activities and users:
 - [x] Console interface with loyalty dashboard (first usable version)
 - [x] Passwords and an age limit for pub crawls
 - [x] Discounts and vouchers for new users
-- [ ] Host profiles, events and tips
+- [x] Host profiles, events, references, tips and host earnings
 - [ ] Activity recommendations
 - [ ] Trip cancellation
 - [ ] Catalogue of five cities, with the platform's guides
