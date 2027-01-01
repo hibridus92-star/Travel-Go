@@ -1,11 +1,11 @@
 # Class Diagram
 
-Current domain model of Travel&Go. GitHub renders the diagram below automatically.
+Current domain model of Travel&Go. GitHub renders the diagram below automatically. The diagram focuses on the domain models, persistence boundaries and services that coordinate them.
 
 ```mermaid
 classDiagram
     class Activity {
-        +events_count : int$
+        <<abstract>>
         #_name : str
         #_price : Decimal
         #_starts_at : datetime
@@ -20,7 +20,6 @@ classDiagram
         +describe() str
         +to_dict() dict
         +activity_from_dict(data: dict)$ Activity
-        +__lt__(other) bool
     }
 
     class GuideTour {
@@ -37,11 +36,26 @@ classDiagram
         +to_activity(data: dict)$ Pubcrawl
     }
 
-    class money {
-        <<module>>
-        +CENT : Decimal$
-        +parse_price(value) Decimal
-        +price_from_json(value) Decimal
+    class HostEvent {
+        +title : str
+        +description : str
+        +country : str
+        +category : HostEventCategory
+        +capacity : int
+        +host_id : str
+        +event_id : str
+        +is_cancelled : bool
+        +cancelled_at : datetime?
+        +mark_cancelled(cancelled_at: datetime)
+        +to_dict() dict
+        +to_activity(data: dict)$ HostEvent
+    }
+
+    class HostEventCategory {
+        <<enumeration>>
+        GUIDED_CITY_AREA_TOUR
+        MUSEUM_TOUR
+        NIGHT_PUB_CRAWL
     }
 
     class TripStatus {
@@ -51,20 +65,20 @@ classDiagram
     }
 
     class Trip {
-        #_trip_id : str
-        #_owner_id : str
-        #_amount_paid : Decimal
-        #_payment : Payment?
+        -_trip_id : str
+        -_owner_id : str
+        -_payment : Payment?
         +destination : str
-        #_start_date : date
-        #_end_date : date
-        #_status : TripStatus
-        #_activities : list~Activity~
-        #_participant_ids : list~str~
+        +destination_country : str?
+        -_start_date : date
+        -_end_date : date
+        -_status : TripStatus
+        -_activities : list~Activity~
+        -_participant_ids : list~str~
         +trip_id : str
         +owner_id : str
-        +amount_paid : Decimal
         +payment : Payment?
+        +amount_paid : Decimal?
         +start_date : date
         +end_date : date
         +status : TripStatus
@@ -97,6 +111,145 @@ classDiagram
         +from_dict(data: dict)$ Payment
     }
 
+    class User {
+        +name : str
+        +surname : str
+        +birth_date : date
+        +city : str
+        +country : str
+        +languages : list~str~
+        -_user_id : str
+        -_travel_points : int
+        -_registered_on : date
+        -_trips_purchased : int
+        -_total_paid : Decimal
+        -_password : PasswordHash?
+        -_host_profile : HostProfile?
+        +user_id : str
+        +age : int
+        +travel_points : int
+        +registered_on : date
+        +trips_purchased : int
+        +total_paid : Decimal
+        +has_password : bool
+        +host_profile : HostProfile?
+        +is_new_user(today: date) bool
+        +earn_points(amount: int)
+        +redeem_points(amount: int)
+        +record_purchase(amount_paid)
+        +age_on(day: date) int
+        +attach_host_profile(profile: HostProfile)
+        +to_dict() dict
+        +from_dict(data: dict)$ User
+    }
+
+    class HostProfile {
+        +user_id : str
+        +public_name : str
+        +nickname : str
+        +city : str
+        +country : str
+        +languages : list~str~
+        +positive_reference_count : int
+        +negative_reference_count : int
+        +stars : int
+        +to_dict() dict
+        +from_dict(data: dict)$ HostProfile
+    }
+
+    class ActivityReference {
+        +reference_id : str
+        +event_id : str
+        +trip_id : str
+        +author_id : str
+        +stars : int
+        +opinion : str
+        +published_at : datetime
+        +to_dict() dict
+        +from_dict(data: dict)$ ActivityReference
+    }
+
+    class HostReference {
+        +reference_id : str
+        +event_id : str
+        +trip_id : str
+        +author_id : str
+        +is_positive : bool
+        +opinion : str
+        +published_at : datetime
+        +to_dict() dict
+        +from_dict(data: dict)$ HostReference
+    }
+
+    class Tip {
+        +tip_id : str
+        +event_id : str
+        +trip_id : str
+        +tipper_id : str
+        +host_id : str
+        +amount : Decimal
+        +host_amount : Decimal
+        +platform_amount : Decimal
+        +published_at : datetime
+        +to_dict() dict
+        +from_dict(data: dict)$ Tip
+    }
+
+    class HostEarning {
+        +earning_id : str
+        +host_id : str
+        +event_id : str
+        +trip_id : str?
+        +amount : Decimal
+        +participant_count : int
+        +event_ends_at : datetime
+        +recorded_on : datetime
+        +is_available_to_collect(now: datetime) bool
+        +to_dict() dict
+        +from_dict(data: dict)$ HostEarning
+    }
+
+    class VoucherStatus {
+        <<enumeration>>
+        VALID
+        REDEEMED
+        EXPIRED
+    }
+
+    class Voucher {
+        -_code : str
+        -_issuer_id : str
+        -_points : int
+        -_issued_on : date
+        -_redeemed_by : str?
+        -_redeemed_on : date?
+        +code : str
+        +issuer_id : str
+        +points : int
+        +issued_on : date
+        +redeemed_by : str?
+        +redeemed_on : date?
+        +expires_on : date
+        +value : Decimal
+        +status(today: date) VoucherStatus
+        +check_redeemable_by(user_id: str, today: date)
+        +redeem(user_id: str, today: date)
+        +to_dict() dict
+        +from_dict(data: dict)$ Voucher
+    }
+
+    class PasswordHash {
+        -_salt : bytes
+        -_digest : bytes
+        -_n : int
+        -_r : int
+        -_p : int
+        +create(password: str)$ PasswordHash
+        +matches(password: str) bool
+        +to_dict() dict
+        +from_dict(data: dict)$ PasswordHash
+    }
+
     class PurchaseReceipt {
         <<dataclass>>
         +trip_id : str
@@ -118,50 +271,173 @@ classDiagram
         +amount_to_pay(points: int) Decimal
     }
 
-    class purchase_service {
-        <<module>>
-        +minimum_trip_price(voucher_value: Decimal) Decimal
-        +discount_limits(trip: Trip, buyer: User, voucher: Voucher) DiscountLimits
-        +purchase_trip(trip: Trip, buyer: User, today: date, points_to_use: int, voucher: Voucher) PurchaseReceipt
-        +purchase_and_save(trip, buyer, trips, users, vouchers, today, points_to_use, voucher) PurchaseReceipt
+    class HostProgress {
+        <<dataclass>>
+        +trips_purchased : int
+        +trips_required : int
+        +total_paid : Decimal
+        +paid_required : Decimal
+        +speaks_english : bool
+        +meets_requirements : bool
     }
 
-    class VoucherStatus {
-        <<enumeration>>
-        VALID
-        REDEEMED
-        EXPIRED
+    class ActivityCatalog {
+        -_activities : dict~str,Activity~
+        +load(filename: str)$ ActivityCatalog
+        +all() list~Activity~
+        +get(activity_id: str) Activity
+        +by_city(city: str) list~Activity~
+        +cities() list~str~
     }
 
-    class Voucher {
-        #_code : str
-        #_issuer_id : str
-        #_points : int
-        #_issued_on : date
-        #_redeemed_by : str?
-        #_redeemed_on : date?
-        +code : str
-        +issuer_id : str
-        +points : int
-        +issued_on : date
-        +redeemed_by : str?
-        +redeemed_on : date?
-        +expires_on : date
-        +value : Decimal
-        +status(today: date) VoucherStatus
-        +check_redeemable_by(user_id: str, today: date)
-        +redeem(user_id: str, today: date)
-        +to_dict() dict
-        +from_dict(data: dict)$ Voucher
+    class TripRepository {
+        -_directory : str
+        +save(trip: Trip)
+        +load(trip_id: str) Trip
+        +exists(trip_id: str) bool
+        +list_ids() list~str~
+    }
+
+    class HostEventRepository {
+        -_directory : str
+        +save(event: HostEvent)
+        +load(event_id: str) HostEvent
+        +load_all() tuple
+    }
+
+    class UserRepository {
+        -_directory : str
+        +directory : str
+        +save(user: User)
+        +load(user_id: str) User
+        +list_ids() list~str~
+        +load_all() tuple
     }
 
     class VoucherRepository {
-        #_directory : str
+        -_directory : str
         +save(voucher: Voucher)
         +load(code: str) Voucher
         +exists(code: str) bool
         +list_codes() list~str~
         +load_all() tuple
+    }
+
+    class EventReferenceRepository {
+        -_directory : str
+        +save(reference)
+        +load(reference_id: str)
+        +list_for_event(event_id: str) list
+    }
+
+    class TipRepository {
+        -_directory : str
+        +save(tip: Tip)
+        +load(tip_id: str) Tip
+        +list_for_tipper(tipper_id: str) list~Tip~
+        +summary_for_host(host_id: str) tuple
+    }
+
+    class HostEarningRepository {
+        -_directory : str
+        +save(earning: HostEarning)
+        +load(earning_id: str) HostEarning
+        +load_all() tuple
+    }
+
+    class Console {
+        -_input : function
+        -_output : function
+        +say(text: str)
+        +ask(prompt: str) str
+        +ask_secret(prompt: str) str
+    }
+
+    class App {
+        -_user : User?
+        -_today : date
+        +run()
+        -_plan_trip()
+        -_manage_host_profile()
+        -_create_host_event()
+        -_show_my_host_events()
+        -_cancel_host_event()
+        -_show_my_host_earnings()
+        -_publish_activity_reference()
+        -_publish_host_reference()
+        -_send_tip_for_event()
+        -_add_host_event(trip: Trip)
+        -_purchase(trip: Trip)
+    }
+
+    class profile_service {
+        <<module>>
+        +create_profile(users, name, surname, birth_date, city, country, languages, password, today) User
+        +log_in(user, password)
+        +set_first_password(users, user, password)
+        +host_progress(user: User) HostProgress
+    }
+
+    class host_profile_service {
+        <<module>>
+        +create_host_profile(users, user, nickname) HostProfile
+    }
+
+    class trip_planning_service {
+        <<module>>
+        +catalog_dates(catalog, city) tuple?
+        +start_trip(owner, destination, start_date, end_date, trips, destination_country) Trip
+        +available_activities(trip, catalog) list~Activity~
+        +available_host_events(trip, events) list~HostEvent~
+        +add_host_event_to_trip(trip, event_id, events) HostEvent
+        +candidate_participants(trip, profiles) list~User~
+        +find_trips_of(user_id, trips) tuple
+    }
+
+    class host_event_service {
+        <<module>>
+        +create_host_event_occurrences(...) list~HostEvent~
+        +cancel_host_event_occurrence(events, trips, host, event_id, now) HostEvent
+    }
+
+    class host_event_capacity_service {
+        <<module>>
+        +confirmed_participant_count(event_id, trips) int
+        +check_host_event_capacity_for_trip(trip, trips, events)
+        +add_participant_with_capacity(trip, user, trips, events)
+    }
+
+    class event_reference_service {
+        <<module>>
+        +publish_activity_reference(...) ActivityReference
+        +publish_host_reference(...) HostReference
+    }
+
+    class host_earning_service {
+        <<module>>
+        +record_activity_earnings(...) list~HostEarning~
+        +earnings_for_host(host_id, earnings) tuple
+    }
+
+    class tip_service {
+        <<module>>
+        +send_tip(...) Tip
+    }
+
+    class purchase_service {
+        <<module>>
+        +discount_limits(trip, buyer, voucher) DiscountLimits
+        +purchase_trip(trip, buyer, today, ...) PurchaseReceipt
+        +purchase_and_save(trip, buyer, trips, users, vouchers, today, ...) PurchaseReceipt
+    }
+
+    class age_check_service {
+        <<module>>
+        +min_age_for(activity) int
+        +check_age_for(activity, user)
+        +load_participants(trip, users, known) list~User~
+        +add_activity_checked(trip, activity, users)
+        +check_trip_ages(trip, users, known)
     }
 
     class voucher_service {
@@ -183,458 +459,108 @@ classDiagram
         +HOST_MIN_TRIPS : int
         +HOST_MIN_TOTAL_PAID : Decimal
         +HOST_LANGUAGE : str
+        +HOST_EVENT_GUIDED_CITY_AREA_TOUR_MIN_PRICE : Decimal
+        +HOST_EVENT_GUIDED_CITY_AREA_TOUR_MAX_PRICE : Decimal
+        +HOST_EVENT_MUSEUM_TOUR_MIN_PRICE : Decimal
+        +HOST_EVENT_MUSEUM_TOUR_MAX_PRICE : Decimal
+        +HOST_EVENT_NIGHT_PUB_CRAWL_MIN_PRICE : Decimal
+        +HOST_EVENT_NIGHT_PUB_CRAWL_MAX_PRICE : Decimal
+        +HOST_TIP_ALLOWED_AMOUNTS : tuple
+        +PUBCRAWL_MIN_AGE : int
         +PASSWORD_MIN_LENGTH : int
         +PASSWORD_MAX_LENGTH : int
-        +PASSWORD_SCRYPT_N : int
         +MAX_LOGIN_ATTEMPTS : int
-        +PUBCRAWL_MIN_AGE : int
-    }
-
-    class HostProgress {
-        <<dataclass>>
-        +trips_purchased : int
-        +trips_required : int
-        +total_paid : Decimal
-        +paid_required : Decimal
-        +speaks_english : bool
-        +meets_requirements : bool
-    }
-
-    class profile_service {
-        <<module>>
-        +create_profile(users, name, surname, birth_date, city, country, languages, password, today) User
-        +log_in(user, password)
-        +set_first_password(users, user, password)
-        +host_progress(user: User) HostProgress
-    }
-
-    class trip_planning_service {
-        <<module>>
-        +catalog_dates(catalog, city) tuple
-        +start_trip(owner, destination, start_date, end_date, trips) Trip
-        +available_activities(trip, catalog) list~Activity~
-        +candidate_participants(trip, profiles) list~User~
-        +find_trips_of(user_id, trips) tuple
-    }
-
-    class input_parsing {
-        <<module>>
-        +clean_text(field, value) str
-        +parse_iso_date(field, text) date
-        +parse_birth_date(text, today) date
-        +parse_trip_start(text, today) date
-        +parse_languages(text) list~str~
-        +parse_new_password(password, confirmation) str
-        +parse_points(text) int
-    }
-
-    class UserRepository {
-        #_directory : str
-        +directory : str
-        +save(user: User)
-        +load(user_id: str) User
-        +list_ids() list~str~
-        +load_all() tuple
-    }
-
-    class Console {
-        #_input : function
-        #_output : function
-        +say(text: str)
-        +ask(prompt: str) str
-        +ask_secret(prompt: str) str
-    }
-
-    class App {
-        #_user : User
-        #_today : date
-        +run()
-        -_manage_vouchers()
-        -_show_my_vouchers()
-        -_issue_voucher()
-        -_purchase(trip: Trip)
-    }
-
-    class PasswordHash {
-        #_salt : bytes
-        #_digest : bytes
-        #_n : int
-        #_r : int
-        #_p : int
-        +create(password: str)$ PasswordHash
-        +matches(password: str) bool
-        +to_dict() dict
-        +from_dict(data: dict)$ PasswordHash
-    }
-
-    class age_check_service {
-        <<module>>
-        +min_age_for(activity) int
-        +check_age_for(activity, user)
-        +load_participants(trip, users, known) list~User~
-        +add_activity_checked(trip, activity, users)
-        +add_participant_checked(trip, user)
-        +check_trip_ages(trip, users, known)
-    }
-
-    class TripRepository {
-        #_directory : str
-        +save(trip: Trip)
-        +load(trip_id: str) Trip
-        +exists(trip_id: str) bool
-        +list_ids() list~str~
-    }
-
-    class ActivityCatalog {
-        #_activities : dict~str,Activity~
-        +load(filename: str)$ ActivityCatalog
-        +all() list~Activity~
-        +get(activity_id: str) Activity
-        +by_city(city: str) list~Activity~
-        +cities() list~str~
-    }
-
-    class trip_service {
-        <<module>>
-        +participant_names(trip, users_directory) list~str~
-        +describe_trip(trip, users_directory) str
-    }
-
-    class identifiers {
-        <<module>>
-        +new_id() str
-        +is_safe_id(value) bool
-    }
-
-    class User {
-        +name : str
-        +surname : str
-        +birth_date : date
-        +city : str
-        +country : str
-        +languages : list~str~
-        +guide_profile : object
-        #_user_id : str
-        #_travel_points : int
-        #_registered_on : date
-        #_trips_purchased : int
-        #_total_paid : Decimal
-        #_password : PasswordHash
-        +user_id : str
-        +age : int
-        +travel_points : int
-        +registered_on : date
-        +trips_purchased : int
-        +total_paid : Decimal
-        +has_password : bool
-        +is_new_user(today: date) bool
-        +earn_points(amount: int)
-        +redeem_points(amount: int)
-        +record_purchase(amount_paid)
-        +set_password(password: str)
-        +check_password(password: str) bool
-        +age_on(day: date) int
-        +to_dict() dict
-        +from_dict(data: dict)$ User
-        +save(directory: str)
-        +load(user_id: str, directory: str)$ User
-    }
-
-    class ActivityError
-    class InvalidActivityNameError {
-        +name : object
-    }
-    class InvalidActivityCityError {
-        +city : object
-    }
-    class InvalidActivityIdError {
-        +activity_id : object
-    }
-    class InvalidPriceError {
-        +price : object
-        +reason : str
-    }
-    class InvalidStartTimeError {
-        +starts_at : object
-        +reason : str
-    }
-    class InvalidTypeError {
-        +type : str
-    }
-
-    class TripError
-    class InvalidTripDatesError {
-        +start_date : object
-        +end_date : object
-        +reason : str
-    }
-    class ActivityOutsideTripDatesError {
-        +activity_name : str
-        +starts_at : datetime
-        +start_date : date
-        +end_date : date
-    }
-    class NotTripOwnerError {
-        +trip_id : str
-        +user_id : str
-    }
-    class EmptyTripError {
-        +trip_id : str
-    }
-    class ActivityNotInTripError {
-        +activity_name : str
-    }
-    class TripLockedError {
-        +trip_id : str
-        +action : str
-    }
-    class InvalidTripFileError {
-        +field : str
-        +reason : str
-    }
-
-    class TripStorageError
-    class TripNotFoundError {
-        +trip_id : str
-    }
-    class InvalidTripIdError {
-        +trip_id : object
-    }
-
-    class CatalogError
-    class ActivityNotFoundError {
-        +activity_id : str
-    }
-    class DuplicateActivityIdError {
-        +activity_id : str
-    }
-    class InvalidCatalogFileError {
-        +reason : str
-    }
-
-    class PointsError
-    class InvalidPointsAmountError {
-        +amount : int
-    }
-    class InsufficientPointsError {
-        +amount : int
-        +balance : int
-    }
-    class InvalidTravelPointsBalanceError {
-        +balance : int
-    }
-
-    class ParticipantError
-    class DuplicateParticipantError {
-        +user_id : str
-    }
-    class ParticipantNotFoundError {
-        +user_id : str
-    }
-    class OwnerRemovalError {
-        +user_id : str
-    }
-
-    class UserStorageError
-    class UserNotFoundError {
-        +user_id : str
-    }
-    class InvalidUserIdError {
-        +user_id : str
-    }
-    class InvalidUserFileError {
-        +field : str
-        +reason : str
-    }
-
-    class DiscountError
-    class DiscountLimitError {
-        +requested_points : int
-        +max_points : int
-    }
-
-    class VoucherError
-    class VoucherExpiredError {
-        +code : str
-        +expired_on : date
-    }
-    class VoucherAlreadyRedeemedError {
-        +code : str
-    }
-    class OwnVoucherError {
-        +code : str
-    }
-    class NotANewUserError {
-        +user_id : str
-    }
-    class VoucherTooValuableError {
-        +code : str
-        +value : Decimal
-        +max_discount : Decimal
-        +min_trip_price : Decimal
-    }
-
-    class VoucherStorageError
-    class VoucherNotFoundError {
-        +code : str
-    }
-    class InvalidVoucherCodeError {
-        +code : object
-    }
-    class InvalidVoucherFileError {
-        +field : str
-        +reason : str
-    }
-
-    class InvalidInputError {
-        +field : str
-        +reason : str
-    }
-    class ConsoleClosedError
-    class AuthenticationError
-    class InvalidPasswordError {
-        +reason : str
-    }
-    class WrongPasswordError {
-        +user_id : str
-    }
-    class PasswordAlreadySetError {
-        +user_id : str
     }
 
     Activity <|-- GuideTour
     Activity <|-- Pubcrawl
-    Trip o-- Activity : activities
-    Trip *-- Payment : payment record
+    Activity <|-- HostEvent
+    HostEvent --> HostEventCategory : category
     Trip --> TripStatus : status
+    Trip o-- Activity : activity snapshots
+    Trip *-- Payment : payment record
+    User o-- PasswordHash : password credentials
+    User *-- HostProfile : optional profile
     Voucher --> VoucherStatus : status
-    ActivityCatalog o-- Activity : activities
+
+    ActivityCatalog o-- Activity : catalogue entries
     TripRepository ..> Trip : saves and loads
+    HostEventRepository ..> HostEvent : saves and loads
     UserRepository ..> User : saves and loads
     VoucherRepository ..> Voucher : saves and loads
+    EventReferenceRepository ..> ActivityReference : persists
+    EventReferenceRepository ..> HostReference : persists
+    TipRepository ..> Tip : persists
+    HostEarningRepository ..> HostEarning : persists
+
     profile_service ..> UserRepository : saves profiles
     profile_service ..> HostProgress : returns
-    profile_service ..> input_parsing : checks values
-    trip_planning_service ..> Trip : starts and searches
+    host_profile_service ..> HostProfile : creates
+    host_profile_service ..> UserRepository : persists profile
+    trip_planning_service ..> Trip : creates and searches
     trip_planning_service ..> ActivityCatalog : reads
-    purchase_service ..> TripRepository : saves the trip
-    purchase_service ..> UserRepository : saves the buyer
-    purchase_service ..> VoucherRepository : saves a redeemed voucher
-    purchase_service ..> DiscountLimits : calculates limits
-    purchase_service ..> PurchaseReceipt : returns
-    purchase_service ..> Voucher : validates and redeems
-    purchase_service ..> Payment : records the payment
+    trip_planning_service ..> HostEventRepository : reads occurrences
+    host_event_service ..> HostEventRepository : creates and cancels occurrences
+    host_event_service ..> TripRepository : checks confirmed purchases
+    host_event_capacity_service ..> TripRepository : counts confirmed seats
+    host_event_capacity_service ..> HostEventRepository : validates canonical occurrence
+    event_reference_service ..> EventReferenceRepository : persists references
+    event_reference_service ..> TripRepository : validates purchased trip
+    event_reference_service ..> UserRepository : updates host counters
+    host_earning_service ..> HostEarningRepository : persists ledger entries
+    tip_service ..> TipRepository : persists tips
+    tip_service ..> EventReferenceRepository : checks positive host reference
+    tip_service ..> HostEarningRepository : records host share
+    purchase_service ..> TripRepository : saves trip
+    purchase_service ..> UserRepository : saves buyer
+    purchase_service ..> VoucherRepository : saves redeemed voucher
+    purchase_service ..> HostEventRepository : validates event occurrences
+    purchase_service ..> HostEarningRepository : records activity share
+    purchase_service ..> age_check_service : checks participant ages
+    purchase_service ..> config : reads financial rules
+    voucher_service ..> VoucherRepository : finds and saves vouchers
+    voucher_service ..> UserRepository : saves issuer
+
     App ..> Console : asks and shows
     App ..> profile_service : uses
+    App ..> host_profile_service : uses
     App ..> trip_planning_service : uses
-    App ..> purchase_service : uses
+    App ..> host_event_service : uses
+    App ..> host_event_capacity_service : uses
+    App ..> event_reference_service : uses
+    App ..> host_earning_service : displays ledger
+    App ..> tip_service : sends tips
+    App ..> purchase_service : purchases trips
     App ..> voucher_service : uses
-    App ..> trip_service : uses
-    App ..> input_parsing : reads what is typed
-    purchase_service ..> Trip : locks
-    purchase_service ..> User : counts the purchase and gives points
-    purchase_service ..> config : reads the rules
-    voucher_service ..> VoucherRepository : finds and saves vouchers
-    voucher_service ..> UserRepository : saves the issuer
-    voucher_service ..> User : redeems points
-    voucher_service ..> Voucher : issues and lists
-    User o-- PasswordHash : password
-    PasswordHash ..> config : reads the cost
-    age_check_service ..> Trip : adds activities and participants
-    age_check_service ..> UserRepository : loads the participants
-    age_check_service ..> config : reads the age limit
-    purchase_service ..> age_check_service : checks the ages
-    App ..> age_check_service : uses
-    trip_service ..> Trip : describes
-    trip_service ..> User : looks up names
-    Activity ..> identifiers : creates and checks IDs
-    Trip ..> identifiers : creates IDs
-    User ..> identifiers : creates and checks IDs
-    TripRepository ..> identifiers : checks IDs
-    VoucherRepository ..> identifiers : checks voucher codes
-    Activity ..> money : validates prices with
-    GuideTour ..> money : reads saved prices with
-    Pubcrawl ..> money : reads saved prices with
+    App ..> Trip : displays and edits
 
-    ActivityError --|> Exception
-    InvalidActivityNameError --|> ActivityError
-    InvalidPriceError --|> ActivityError
-    InvalidActivityCityError --|> ActivityError
-    InvalidActivityIdError --|> ActivityError
-    InvalidStartTimeError --|> ActivityError
-    InvalidTypeError --|> ActivityError
-    TripError --|> Exception
-    InvalidTripDatesError --|> TripError
-    ActivityOutsideTripDatesError --|> TripError
-    ActivityNotInTripError --|> TripError
-    NotTripOwnerError --|> TripError
-    EmptyTripError --|> TripError
-    TripLockedError --|> TripError
-    InvalidTripFileError --|> TripError
-    TripStorageError --|> Exception
-    TripNotFoundError --|> TripStorageError
-    InvalidTripIdError --|> TripStorageError
-    CatalogError --|> Exception
-    ActivityNotFoundError --|> CatalogError
-    DuplicateActivityIdError --|> CatalogError
-    InvalidCatalogFileError --|> CatalogError
-    InvalidTravelPointsBalanceError --|> Exception
-    PointsError --|> Exception
-    InvalidPointsAmountError --|> PointsError
-    InsufficientPointsError --|> PointsError
-    ParticipantError --|> Exception
-    DuplicateParticipantError --|> ParticipantError
-    OwnerRemovalError --|> ParticipantError
-    ParticipantNotFoundError --|> ParticipantError
-    AuthenticationError --|> Exception
-    InvalidPasswordError --|> AuthenticationError
-    WrongPasswordError --|> AuthenticationError
-    PasswordAlreadySetError --|> AuthenticationError
-    UnderageParticipantError --|> TripError
-    InvalidInputError --|> Exception
-    ConsoleClosedError --|> Exception
-    UserStorageError --|> Exception
-    UserNotFoundError --|> UserStorageError
-    InvalidUserIdError --|> UserStorageError
-    InvalidUserFileError --|> UserStorageError
-    DiscountError --|> Exception
-    DiscountLimitError --|> DiscountError
-    VoucherError --|> Exception
-    VoucherExpiredError --|> VoucherError
-    VoucherAlreadyRedeemedError --|> VoucherError
-    OwnVoucherError --|> VoucherError
-    NotANewUserError --|> VoucherError
-    VoucherTooValuableError --|> VoucherError
-    VoucherStorageError --|> Exception
-    VoucherNotFoundError --|> VoucherStorageError
-    InvalidVoucherCodeError --|> VoucherStorageError
-    InvalidVoucherFileError --|> VoucherStorageError
+    User "1" --> "0..1" HostProfile : host profile
+    HostProfile "1" --> "0..*" HostEvent : hosts
+    HostEvent "1" --> "0..*" ActivityReference : receives
+    HostEvent "1" --> "0..*" HostReference : receives
+    HostEvent "1" --> "0..*" Tip : receives
+    HostEvent "1" --> "0..*" HostEarning : activity earnings
+    HostReference ..> HostProfile : updates counters
+    ActivityReference ..> EventReferenceRepository : independent record
+    HostReference ..> EventReferenceRepository : independent record
+    Tip ..> HostEarning : host share is ledgered
+
 ```
 
 ## Notes
 
-- **Inheritance:** `GuideTour` and `Pubcrawl` extend `Activity`.
-- **Aggregation:** a `Trip` holds references to `Activity` objects that exist independently of it. A purchased trip also keeps a `Payment` record describing the simulated payment.
-- **Trips and users:** a `Trip` stores only the IDs of its participants, never `User` objects. The link is therefore not drawn as an association, which avoids circular references and keeps `trip.py` independent of `user.py`.
-- **Vouchers and users:** a `Voucher` stores the issuer and redeemer IDs, not `User` objects. Its code can be passed to another person; the service checks whether the redeemer is eligible.
-- **Static and class members** are marked with `$`.
-- **Read-only properties:** `User.user_id`, `User.age`, `User.travel_points`, `Activity.starts_at`, `Activity.city`, `Activity.activity_id` and, in `Trip`, `trip_id`, `start_date`, `end_date`, `status`, `activities` and `participant_ids` cannot be assigned. Points only change through `earn_points` and `redeem_points`, and `activities` and `participant_ids` return copies.
-- **Validated properties:** `Activity.name` and `Activity.price` can be assigned, but every value is checked first, both in the constructor and in the setter, and a rejected value leaves the activity unchanged.
-- **Prices:** a price is a `Decimal` with exactly two decimals. `parse_price` accepts a `Decimal`, an `int` or a text such as `"25.90"` and rejects floats, negative amounts and more than two decimals. Prices are saved as text, and `price_from_json` also reads the numbers written by older files.
-- **Dates:** a trip has a start and an end date, with the end not before the start. An activity has a start date and time, in the local time of the destination and without a time zone, that cannot change. When an activity is added, it must start between the first and the last day of the trip, both included.
-- **Lifecycle:** a `Trip` is a draft (`TripStatus.DRAFT`) until `mark_purchased()` makes it `PURCHASED`. A purchased trip is locked: adding or removing activities or participants, and purchasing it again, raise `TripLockedError`.
-- **Trip prices:** every activity price is per person. `price_per_person()` adds them up and `total_price()` multiplies that by the number of participants.
-- **Payments:** `Payment` is an immutable record stored with a purchased trip. It keeps the original price, points redeemed, voucher code and points represented by that voucher, points earned and amount actually paid. It does not contain real payment credentials or process a real transaction.
-- **Points and discounts:** one point is worth `config.POINT_VALUE` (0.05 EUR). The combined discount from points and a voucher cannot exceed `config.MAX_DISCOUNT_PERCENT` (10 %) of the trip's total price. The service rounds the monetary limit down to cents and calculates how many points can still be used after counting the voucher.
-- **Vouchers:** a voucher represents `config.VOUCHER_POINTS` points (100 by default), is worth 5.00 EUR at the current point value, expires after `config.VOUCHER_VALID_DAYS` (7 days), and can be redeemed once. Only a new user — no purchases and registered within `config.NEW_USER_MAX_DAYS` (30 days) — can redeem it. The issuer cannot redeem their own voucher.
-- **Voucher issuance:** `issue_voucher` deducts the configured points from the issuer and saves the user before saving the voucher. `vouchers_issued_by` lists the issuer's vouchers newest first and reports unreadable files.
-- **Purchases:** only the owner can purchase a draft trip. `purchase_and_save` checks participant ages, applies the points and optional voucher through the purchase service, then saves a redeemed voucher (if any), the trip and the buyer. A rejected purchase does not consume points or a voucher or change the trip.
-- **Purchase rewards:** the owner earns the configured points only when the trip's total price before discounts reaches the configured minimum. Points are earned only through trip purchases; birthdays do not award points.
-- **Layers:** `models/` has the rules, `repositories/` the files, `services/` the operations that join several of them and `cli/` only asks and shows. A layer never imports one above it, and an automated test checks it. Only `Console` reads the keyboard and writes to the screen.
-- **Console:** `App` receives its `Console`, its repositories, the catalogue and the day of the session, so the whole application can be tested with typed answers on any day. The console lets a user view and issue vouchers, and apply an eligible voucher and/or travel points when purchasing a trip.
-- **Host progress:** `HostProgress` reports the user's progress towards the configured host requirements. Host profiles, events, references and tips are still future features.
-- **Passwords:** a profile is protected by a password. `PasswordHash` keeps only a salted scrypt hash and the parameters used to make it, so the cost can be raised without breaking old passwords, and the password is compared in constant time. The console reads it with `ask_secret`, which does not show what is typed. A profile saved before passwords existed gets one the first time it is chosen.
-- **Age:** pub crawls are only for people aged 18 or over, counted on the day of the activity with `User.age_on`. `age_check_service` checks it when an activity or a participant is added and again before purchasing.
-- **Guide status:** `guide_profile` is `None` until the user becomes a guide.
-- **Storage:** each user is saved in its own file, `data/users/<user_id>.json`; each trip in `data/trips/<trip_id>.json`; and each voucher in `data/vouchers/<code>.json`. IDs and voucher codes are checked before they are used as file names. Unreadable saved vouchers are reported separately while the other vouchers remain available.
-- **Exceptions:** each family shares a base class, so related errors can be caught together (`ActivityError`, `TripError`, `TripStorageError`, `CatalogError`, `PointsError`, `ParticipantError`, `UserStorageError`, `DiscountError`, `VoucherError` and `VoucherStorageError`).
+- **Inheritance:** `GuideTour`, `Pubcrawl` and `HostEvent` extend `Activity`. A host event occurrence can therefore be included in a trip's activity list and pricing.
+- **Trip destination:** `Trip.destination_country` is optional. Old trip JSON files without this field load with an unknown country. Host event matching checks country only when both the trip country and event country are available.
+- **Aggregation:** a `Trip` holds activity snapshots. A purchased trip also keeps a `Payment` record describing the simulated payment. Host-event occurrences remain independently stored in `HostEventRepository`.
+- **Users and trips:** a `Trip` stores participant IDs, never `User` objects. The link is therefore not drawn as a direct object association.
+- **Host profile:** `User` has at most one `HostProfile`. The profile freezes the public name, nickname, city, country and languages from the moment it is created. It keeps only positive/negative reference counters; stars are derived from those counters.
+- **References:** full activity and host reference records live in `EventReferenceRepository`. The author ID is an internal field and is not exposed in the public reference display. The host profile is not the reference archive.
+- **Tips:** `TipRepository` stores the tip and split amounts independently from the trip. A tip is available only after a positive host reference for a completed occurrence in a confirmed trip.
+- **Host earnings:** `HostEarningRepository` is an independent ledger. Activity shares and tip shares are not represented only by fields on a trip, because those records must outlive the trip data.
+- **Capacity:** confirmed participant seats are counted across all saved trips. Draft trips do not reserve seats. The canonical occurrence in `HostEventRepository` is checked when adding or purchasing.
+- **Recurrence:** weekly recurrence creates separate `HostEvent` objects. Each occurrence has its own ID, capacity, cancellation state, references, tips and earnings.
+- **Cancellation:** a host may cancel only their own future occurrence before it starts and only if there are no confirmed purchases. The occurrence is retained with a cancellation timestamp; sibling occurrences are not changed.
+- **Money:** prices and ledger amounts use `Decimal`. Activity host shares are 75 % of list price; tip host shares are 80 % of the tip. Host activity income becomes available after the occurrence ends.
+- **Dates and times:** trip and activity dates are local. Host event start and end values are naive local `datetime` objects; no time-zone conversion is performed.
+- **Static and class members** are marked with `$` where they are included in the diagram.
+- **Layers:** `models/` contains domain state and rules, `repositories/` own JSON persistence, `services/` coordinate business operations and `cli/` handles input/output. Models and services do not read from the keyboard or print to the screen.

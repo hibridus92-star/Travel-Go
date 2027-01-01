@@ -418,3 +418,451 @@ class InvalidVoucherFileError(VoucherStorageError):
         self.field: str = field
         self.reason: str = reason
         super().__init__(f"Invalid voucher file, field '{field}': {reason}.")
+
+class HostProfileError(Exception):
+    """Base exception for host profile errors."""
+
+class InvalidHostProfileError(HostProfileError):
+    """Raised when a host profile field contains invalid data."""
+
+    def __init__(self, field: str, value: object, reason: str) -> None:
+        self.field: str = field
+        self.value: object = value
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid host profile field '{field}' with value {value!r}: {reason}."
+        )
+
+class HostProfileAlreadySetError(HostProfileError):
+    """Raised when a user tries to replace an existing host profile."""
+
+    def __init__(self, user_id: str) -> None:
+        self.user_id: str = user_id
+        super().__init__(f"User {user_id!r} already has a host profile.")
+
+class HostNotEligibleError(HostProfileError):
+    """Raised when a user does not meet the requirements to become a host."""
+
+    def __init__(self, user_id: str, progress: object) -> None:
+        self.user_id: str = user_id
+        self.progress: object = progress
+        super().__init__(
+            f"User {user_id!r} does not meet the requirements to become a host."
+        )
+
+class InvalidHostEventFieldError(ActivityError):
+    """Raised when a host event contains an invalid field."""
+
+    def __init__(self, field: str, value: object, reason: str) -> None:
+        self.field: str = field
+        self.value: object = value
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid host event field '{field}' with value {value!r}: {reason}."
+        )
+
+class HostEventStorageError(Exception):
+    """Base exception for host event storage problems."""
+
+
+class HostEventNotFoundError(HostEventStorageError):
+    """Raised when a host event occurrence does not exist."""
+
+    def __init__(self, event_id: str) -> None:
+        self.event_id: str = event_id
+        super().__init__(f"No saved host event with ID {event_id!r}.")
+
+
+class InvalidHostEventIdError(HostEventStorageError):
+    """Raised when an event ID cannot safely be used as a file name."""
+
+    def __init__(self, event_id: object) -> None:
+        self.event_id: object = event_id
+        super().__init__(
+            f"Invalid host event ID {event_id!r}: "
+            "only letters, digits, '-' and '_' are allowed."
+        )
+
+
+class InvalidHostEventFileError(HostEventStorageError):
+    """Raised when a saved host event file cannot be read."""
+
+    def __init__(self, field: str, reason: str) -> None:
+        self.field: str = field
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid host event file, field '{field}': {reason}."
+        )
+
+class HostProfileRequiredError(HostProfileError):
+    """Raised when an operation requires a host profile that does not exist."""
+
+    def __init__(self, user_id: str) -> None:
+        self.user_id: str = user_id
+        super().__init__(
+            f"User {user_id!r} does not have a host profile."
+        )
+
+class HostEventCityMismatchError(TripError):
+    """Raised when a host event is added to a trip in another city."""
+
+    def __init__(self, event_id: str, event_city: str, destination: str) -> None:
+        self.event_id: str = event_id
+        self.event_city: str = event_city
+        self.destination: str = destination
+        super().__init__(
+            f"Host event {event_id!r} takes place in {event_city!r}, "
+            f"not in trip destination {destination!r}."
+        )
+
+class HostEventCountryMismatchError(TripError):
+    """Raised when a host event belongs to another destination country."""
+
+    def __init__(
+        self,
+        event_id: str,
+        event_country: str,
+        destination_country: str,
+    ) -> None:
+        self.event_id: str = event_id
+        self.event_country: str = event_country
+        self.destination_country: str = destination_country
+        super().__init__(
+            f"Host event {event_id!r} belongs to {event_country!r}, "
+            f"not to trip destination country {destination_country!r}."
+        )
+
+class HostEventHostParticipationError(TripError):
+    """Raised when a host is included as a participant in their own event."""
+
+    def __init__(self, user_id: str, event_id: str) -> None:
+        self.user_id: str = user_id
+        self.event_id: str = event_id
+        super().__init__(
+            f"Host {user_id!r} cannot participate in their own event {event_id!r}."
+        )
+
+
+class DuplicateHostEventInTripError(TripError):
+    """Raised when the same host event occurrence is added twice to a trip."""
+
+    def __init__(self, event_id: str) -> None:
+        self.event_id: str = event_id
+        super().__init__(
+            f"Host event occurrence {event_id!r} is already in this trip."
+        )
+
+class HostEventCapacityError(TripError):
+    """Base exception for host event capacity problems."""
+
+
+class HostEventCapacityExceededError(HostEventCapacityError):
+    """Raised when a host event occurrence does not have enough seats."""
+
+    def __init__(
+        self,
+        event_id: str,
+        capacity: int,
+        confirmed_participants: int,
+        requested_participants: int,
+    ) -> None:
+        self.event_id: str = event_id
+        self.capacity: int = capacity
+        self.confirmed_participants: int = confirmed_participants
+        self.requested_participants: int = requested_participants
+        self.total_requested: int = confirmed_participants + requested_participants
+        super().__init__(
+            f"Host event {event_id!r} has capacity {capacity}, but "
+            f"{confirmed_participants} confirmed seat(s) are already occupied "
+            f"and {requested_participants} more are requested."
+        )
+
+
+class HostEventCapacityCheckError(HostEventCapacityError):
+    """Raised when global reservations cannot be checked safely."""
+
+    def __init__(
+        self,
+        event_id: str,
+        trip_id: str,
+        reason: str,
+    ) -> None:
+        self.event_id: str = event_id
+        self.trip_id: str = trip_id
+        self.reason: str = reason
+        super().__init__(
+            f"Could not verify capacity for event {event_id!r}: "
+            f"trip {trip_id!r} could not be checked ({reason})."
+        )
+
+
+class HostEventCapacityRepositoryRequiredError(HostEventCapacityError):
+    """Raised when a trip with host events is processed without the required repositories."""
+
+    def __init__(self, trip_id: str) -> None:
+        self.trip_id: str = trip_id
+        super().__init__(
+            f"Trip {trip_id!r} contains host events and requires the trip "
+            "and host event repositories for capacity validation."
+        )
+
+class HostEarningError(Exception):
+    """Base exception for host earning operations."""
+
+
+class InvalidHostEarningError(HostEarningError):
+    """Raised when a host earning contains invalid data."""
+
+    def __init__(self, field: str, value: object, reason: str) -> None:
+        self.field: str = field
+        self.value: object = value
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid host earning field '{field}' with value {value!r}: {reason}."
+        )
+
+
+class HostEarningRepositoryRequiredError(HostEarningError):
+    """Raised when a purchased trip with host events has no earnings repository."""
+
+    def __init__(self, trip_id: str) -> None:
+        self.trip_id: str = trip_id
+        super().__init__(
+            f"Trip {trip_id!r} contains host events and requires a host earnings repository."
+        )
+
+
+class HostEarningTripNotPurchasedError(HostEarningError):
+    """Raised when earnings are registered for a trip that is not purchased."""
+
+    def __init__(self, trip_id: str) -> None:
+        self.trip_id: str = trip_id
+        super().__init__(
+            f"Cannot register host earnings for trip {trip_id!r}: it is not purchased."
+        )
+
+
+class HostEarningStorageError(Exception):
+    """Base exception for host earning storage problems."""
+
+
+class HostEarningNotFoundError(HostEarningStorageError):
+    """Raised when a host earning entry does not exist."""
+
+    def __init__(self, earning_id: str) -> None:
+        self.earning_id: str = earning_id
+        super().__init__(f"No host earning with ID {earning_id!r}.")
+
+
+class InvalidHostEarningIdError(HostEarningStorageError):
+    """Raised when an earning ID cannot safely be used as a file name."""
+
+    def __init__(self, earning_id: object) -> None:
+        self.earning_id: object = earning_id
+        super().__init__(
+            f"Invalid host earning ID {earning_id!r}: "
+            "only letters, digits, '-' and '_' are allowed."
+        )
+
+
+class InvalidHostEarningFileError(HostEarningStorageError):
+    """Raised when a saved host earning file cannot be read."""
+
+    def __init__(self, field: str, reason: str) -> None:
+        self.field: str = field
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid host earning file, field '{field}': {reason}."
+        )
+
+
+class HostEarningAlreadyExistsError(HostEarningError):
+    """Raised when an existing earning ID is reused for different data."""
+
+    def __init__(self, earning_id: str) -> None:
+        self.earning_id: str = earning_id
+        super().__init__(
+            f"Host earning {earning_id!r} already exists with different data."
+        )
+
+class EventReferenceError(Exception):
+    """Base exception for event reference operations."""
+
+
+class InvalidEventReferenceError(EventReferenceError):
+    """Raised when an event reference contains invalid data."""
+
+    def __init__(self, field: str, value: object, reason: str) -> None:
+        self.field: str = field
+        self.value: object = value
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid event reference field '{field}' with value {value!r}: {reason}."
+        )
+
+
+class DuplicateEventReferenceError(EventReferenceError):
+    """Raised when a participant tries to publish a reference twice."""
+
+    def __init__(self, event_id: str, author_id: str, reference_type: str) -> None:
+        self.event_id: str = event_id
+        self.author_id: str = author_id
+        self.reference_type: str = reference_type
+        super().__init__(
+            f"User {author_id!r} has already published a {reference_type} "
+            f"reference for event {event_id!r}."
+        )
+
+
+class EventNotFinishedError(EventReferenceError):
+    """Raised when someone tries to reference an event before it has finished."""
+
+    def __init__(self, event_id: str, ends_at: object, current_time: object) -> None:
+        self.event_id: str = event_id
+        self.ends_at: object = ends_at
+        self.current_time: object = current_time
+        super().__init__(
+            f"Event {event_id!r} has not finished yet "
+            f"(ends at {ends_at}, current time is {current_time})."
+        )
+
+
+class EventReferenceNotEligibleError(EventReferenceError):
+    """Raised when a user is not allowed to publish a reference for an event."""
+
+    def __init__(self, user_id: str, event_id: str, reason: str) -> None:
+        self.user_id: str = user_id
+        self.event_id: str = event_id
+        self.reason: str = reason
+        super().__init__(
+            f"User {user_id!r} cannot reference event {event_id!r}: {reason}."
+        )
+
+
+class EventReferenceStorageError(Exception):
+    """Base exception for event reference storage problems."""
+
+
+class EventReferenceNotFoundError(EventReferenceStorageError):
+    """Raised when an event reference does not exist."""
+
+    def __init__(self, reference_id: str) -> None:
+        self.reference_id: str = reference_id
+        super().__init__(f"No event reference with ID {reference_id!r}.")
+
+
+class InvalidEventReferenceIdError(EventReferenceStorageError):
+    """Raised when a reference ID cannot safely be used as a file name."""
+
+    def __init__(self, reference_id: object) -> None:
+        self.reference_id: object = reference_id
+        super().__init__(
+            f"Invalid event reference ID {reference_id!r}: "
+            "only letters, digits, '-' and '_' are allowed."
+        )
+
+
+class InvalidEventReferenceFileError(EventReferenceStorageError):
+    """Raised when a saved event reference file cannot be read."""
+
+    def __init__(self, field: str, reason: str) -> None:
+        self.field: str = field
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid event reference file, field '{field}': {reason}."
+        )
+
+class TipError(Exception):
+    """Base exception for tip operations."""
+
+
+class InvalidTipError(TipError):
+    """Raised when a tip contains invalid data."""
+
+    def __init__(self, field: str, value: object, reason: str) -> None:
+        self.field: str = field
+        self.value: object = value
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid tip field '{field}' with value {value!r}: {reason}."
+        )
+
+
+class TipAmountNotAllowedError(TipError):
+    """Raised when a tip amount is not one of the configured amounts."""
+
+    def __init__(self, amount: object, allowed: tuple) -> None:
+        self.amount: object = amount
+        self.allowed: tuple = allowed
+        super().__init__(
+            f"Tip amount {amount!r} is not allowed. "
+            f"Allowed amounts are: {', '.join(str(value) for value in allowed)}."
+        )
+
+
+class TipNotEligibleError(TipError):
+    """Raised when a participant cannot tip the host of an event."""
+
+    def __init__(self, tipper_id: str, event_id: str, reason: str) -> None:
+        self.tipper_id: str = tipper_id
+        self.event_id: str = event_id
+        self.reason: str = reason
+        super().__init__(
+            f"User {tipper_id!r} cannot tip for event {event_id!r}: {reason}."
+        )
+
+
+class DuplicateTipError(TipError):
+    """Raised when a participant tries to tip the same occurrence twice."""
+
+    def __init__(self, event_id: str, tipper_id: str) -> None:
+        self.event_id: str = event_id
+        self.tipper_id: str = tipper_id
+        super().__init__(
+            f"User {tipper_id!r} has already tipped for event {event_id!r}."
+        )
+
+
+class TipStorageError(Exception):
+    """Base exception for tip persistence problems."""
+
+
+class TipNotFoundError(TipStorageError):
+    """Raised when a tip does not exist."""
+
+    def __init__(self, tip_id: str) -> None:
+        self.tip_id: str = tip_id
+        super().__init__(f"No tip with ID {tip_id!r}.")
+
+
+class InvalidTipIdError(TipStorageError):
+    """Raised when a tip ID cannot safely be used as a file name."""
+
+    def __init__(self, tip_id: object) -> None:
+        self.tip_id: object = tip_id
+        super().__init__(
+            f"Invalid tip ID {tip_id!r}: "
+            "only letters, digits, '-' and '_' are allowed."
+        )
+
+
+class InvalidTipFileError(TipStorageError):
+    """Raised when a saved tip file cannot be read."""
+
+    def __init__(self, field: str, reason: str) -> None:
+        self.field: str = field
+        self.reason: str = reason
+        super().__init__(
+            f"Invalid tip file, field '{field}': {reason}."
+        )
+
+class TipEventNotEligibleError(TipError):
+    """Raised when an event does not meet the requirements for a tip."""
+
+    def __init__(self, tipper_id: str, event_id: str, reason: str) -> None:
+        self.tipper_id: str = tipper_id
+        self.event_id: str = event_id
+        self.reason: str = reason
+        super().__init__(
+            f"User {tipper_id!r} cannot tip for event {event_id!r}: {reason}."
+        )

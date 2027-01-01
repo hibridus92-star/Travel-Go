@@ -12,10 +12,25 @@ POINTS_PER_TRIP: int = 40
 # ...as long as the trip costs at least this much before any discount.
 MIN_TRIP_PRICE_FOR_POINTS: Decimal = Decimal("25.00")
 
-# What a user needs to become a host (the city and the host profile come in a later step).
+# What a user needs to become a host.
 HOST_MIN_TRIPS: int = 5
 HOST_MIN_TOTAL_PAID: Decimal = Decimal("200.00")
 HOST_LANGUAGE: str = "en"
+
+# Maximum capacity for each host event occurrence.
+HOST_EVENT_TOUR_CAPACITY: int = 15
+HOST_EVENT_PUB_CRAWL_CAPACITY: int = 25
+
+# Allowed prices per person for each host event category.
+# Both limits are inclusive.
+HOST_EVENT_GUIDED_CITY_AREA_TOUR_MIN_PRICE: Decimal = Decimal("5.00")
+HOST_EVENT_GUIDED_CITY_AREA_TOUR_MAX_PRICE: Decimal = Decimal("10.00")
+
+HOST_EVENT_MUSEUM_TOUR_MIN_PRICE: Decimal = Decimal("5.00")
+HOST_EVENT_MUSEUM_TOUR_MAX_PRICE: Decimal = Decimal("10.00")
+
+HOST_EVENT_NIGHT_PUB_CRAWL_MIN_PRICE: Decimal = Decimal("10.00")
+HOST_EVENT_NIGHT_PUB_CRAWL_MAX_PRICE: Decimal = Decimal("20.00")
 
 # Passwords: scrypt costs about 128 * n * r bytes of memory, which makes guessing slow and expensive.
 PASSWORD_MIN_LENGTH: int = 8
@@ -45,7 +60,7 @@ MIN_TRIP_PRICE_FOR_POINTS: Decimal = Decimal("25.00")
 # Points a user earns on their birthday.
 POINTS_PER_BIRTHDAY: int = 20
 
-# What a user needs to become a host (the city and the host profile come in a later step).
+# What a user needs to become a host.
 HOST_MIN_TRIPS: int = 5
 HOST_MIN_TOTAL_PAID: Decimal = Decimal("200.00")
 HOST_LANGUAGE: str = "en"
@@ -56,3 +71,16 @@ VOUCHER_VALID_DAYS: int = 7
 
 # A user is "new", and can use a voucher, with no purchases and at most this many days after registering.
 NEW_USER_MAX_DAYS: int = 30
+
+# Percentage of the original host event price paid to the host.
+HOST_EVENT_HOST_SHARE_PERCENT: int = 75
+
+# Allowed host tip amounts.
+HOST_TIP_ALLOWED_AMOUNTS: tuple[Decimal, ...] = (
+    Decimal("5.00"),
+    Decimal("10.00"),
+)
+
+# Host and platform shares of each tip.
+HOST_TIP_HOST_SHARE_PERCENT: int = 80
+HOST_TIP_PLATFORM_SHARE_PERCENT: int = 20

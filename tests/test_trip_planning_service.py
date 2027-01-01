@@ -52,6 +52,23 @@ def test_a_started_trip_is_a_saved_draft_owned_by_the_user(trips_repo: TripRepos
     assert trips_repo.load(trip.trip_id).to_dict() == trip.to_dict()
 
 
+def test_a_started_trip_saves_its_optional_destination_country(
+    trips_repo: TripRepository,
+) -> None:
+    trip: Trip = start_trip(
+        make_user("ana"),
+        "La Valleta",
+        START,
+        END,
+        trips_repo,
+        destination_country="Malta",
+    )
+
+    saved: Trip = trips_repo.load(trip.trip_id)
+    assert trip.destination_country == "Malta"
+    assert saved.destination_country == "Malta"
+
+
 def test_invalid_dates_raise_a_trip_error_and_save_nothing(trips_repo: TripRepository) -> None:
     with pytest.raises(InvalidTripDatesError):
         start_trip(make_user("ana"), "La Valleta", END, START, trips_repo)
